@@ -1,0 +1,27 @@
+# Troubleshooting
+
+| Symptom | Checks |
+| --- | --- |
+| GHCR denied or manifest unknown | Check package visibility, registry login, owner, version and amd64 platform. Before first publication use the local build in README.md. |
+| Container unhealthy | Run docker compose ps and docker compose logs --tail 100 manager. Check YAML, available disk space and volume ownership by UID 10001. |
+| Cannot open dashboard | Use the SSH command in DEPLOYMENT.md. Check host loopback with curl and confirm local port 8787 is free. |
+| HTTP 400 or 403 | Use exactly the configured host and scheme. Preserve Host at a private proxy, set SECURE_COOKIE for TLS and reload after a restart. |
+| HTTP 413 | Check file size, Content-Length and proxy request limits. Chunked writes are declined. |
+| HTTP 429 | Wait five minutes after failed logins. Verify the correct installation and keyboard layout. |
+| Settings appear unchanged | YAML seeds only the first boot. Use the dashboard and verify the existing Compose project name. |
+| No VLAN interface | The manager lists its container namespace. Keep the host and management bridge isolated. |
+| Tracker waiting or failed | Check outbound DNS, HTTPS, system clock and GitHub API limits. A disabled check can take an hour to resume. |
+| Restore fails | Use a version 1 JSON export with intact checksums. Cold tar copies require the separate offline procedure. |
+
+## Lost administrator password
+
+If still present, read /data/initial-password using docker compose exec. Otherwise, as an authorized host administrator, take a cold backup and stop the manager. Run the following against the same Compose project to clear only authentication rows. Startup generates a new password. This invalidates all sessions.
+
+```bash
+docker compose stop manager
+docker compose run --rm --no-deps manager python -c 'import sqlite3; db=sqlite3.connect("/data/manager.sqlite"); db.executescript("BEGIN; DELETE FROM sessions; DELETE FROM admin; COMMIT;")'
+docker compose up -d
+docker compose exec manager cat /data/initial-password
+```
+
+Rotate immediately and verify that the prior account no longer works.

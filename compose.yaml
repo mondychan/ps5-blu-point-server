@@ -1,0 +1,26 @@
+services:
+  manager:
+    image: ${MANAGER_IMAGE:-ghcr.io/mondychan/ps5-blu-point-server:0.1.0}
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8787:8787"
+    environment:
+      MANAGEMENT_HOSTS: "127.0.0.1:8787,localhost:8787,${MANAGEMENT_HOST:-localhost:8787}"
+      SECURE_COOKIE: ${SECURE_COOKIE:-false}
+    volumes:
+      - manager-data:/data
+      - ./config.yaml:/srv/config.yaml:ro
+    read_only: true
+    tmpfs:
+      - /tmp:noexec,nosuid,nodev,size=16m
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    pids_limit: 64
+    mem_limit: 768m
+    logging:
+      options:
+        max-size: "10m"
+        max-file: "3"
+volumes:
+  manager-data:

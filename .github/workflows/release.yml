@@ -1,0 +1,57 @@
+name: Publish approved release
+on:
+  workflow_dispatch:
+    inputs:
+      approved_sha:
+        description: Full reviewed main commit SHA
+        required: true
+        type: string
+permissions:
+  contents: read
+concurrency: production-release
+jobs:
+  verify:
+    if: github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt && pip install pytest
+      - run: scripts/check.sh
+      - run: docker save blu-candidate | gzip > candidate.tar.gz
+      - uses: actions/upload-artifact@v4
+        with:
+          name: candidate
+          path: candidate.tar.gz
+          retention-days: 7
+  publish:
+    needs: verify
+    environment: production
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: candidate
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(cat VERSION)
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test -z "$(git ls-remote --tags origin "refs/tags/v$version")"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}:$version"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker load -i candidate.tar.gz
+          docker tag blu-candidate "$image"
+          git tag "v$version" "$GITHUB_SHA"
+          git push origin "refs/tags/v$version"
+          docker push "$image"
+          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$image")
+          gh release create "v$version" --verify-tag --title "v$version" --notes "MANAGER_IMAGE=$digest" --generate-notes

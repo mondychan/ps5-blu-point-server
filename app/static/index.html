@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Blu-Point · Server Manager</title><link rel="stylesheet" href="/static/style.css"><script defer src="/static/ui.js"></script></head>
+<body>
+<header><div><i></i>Blu-Point <small>Server Manager</small></div><button id="exit" hidden>Sign out</button></header>
+<main>
+<form id="login" hidden><article><label class="eyebrow">PRIVATE CONSOLE</label><h1>Sign in</h1><label>Administrator password<input type="password" id="pass" required autocomplete="current-password"></label><button class="primary">Sign in →</button></article></form>
+<section id="dashboard" hidden>
+<div class="row"><div><div class="eyebrow" id="version"></div><h1>Overview</h1></div><span class="badge" id="status">Online</span></div>
+<nav><a href="#overview">Overview</a><a href="#archive">Archive</a><a href="#activity">Activity</a><a href="#admin">Administration</a></nav>
+<a id="notice" href="#admin" hidden>Change your initial password in Administration →</a>
+<div class="grid" id="overview">
+<article class="hero"><h2>Manager process</h2><strong id="uptime"></strong><p id="process"></p><div class="line"></div><b>Mock integration</b><p>Read-only · No console connection</p></article>
+<article><h2>Upstream tracker</h2><div class="row"><strong id="tag"></strong><code id="sha"></code></div><p id="checked"></p><div class="line"></div><b id="update"></b><p id="current"></p></article>
+<article><h2>Configuration</h2><form id="settings">
+<label>Firmware version<input id="firmware" placeholder="Unspecified" maxlength="15"></label>
+<label>Designated interface<select id="network"></select></label>
+<label class="check"><input type="checkbox" id="check"> Check GitHub hourly</label>
+<button class="primary">Save settings</button></form></article>
+<article><h2>Network interfaces</h2><p>Container view · Selection is informational</p><div id="interfaces"></div></article></div>
+<article id="archive"><div class="row"><h2>File archive</h2><button id="add">＋ Upload ELF</button></div><input id="file" type="file" accept=".elf" hidden><p id="capacity"></p><div id="files"></div></article>
+<article id="activity"><div class="row"><h2>Live activity</h2><span class="badge" id="live">3s refresh</span></div><div id="logs"></div></article>
+<div class="grid" id="admin"><article><h2>Backup &amp; restore</h2><p>Includes settings and archived files. Credentials and activity stay on this server.</p><a class="button" href="/api/backup">Download backup</a> <button id="restore">Restore</button><input id="backup" type="file" accept=".json" hidden></article>
+<article><h2>Administrator password</h2><form id="password"><label>New password · 15–256 characters<input id="newpass" type="password" autocomplete="new-password" minlength="15" maxlength="256" required></label><button>Change and sign out</button></form></article></div>
+</section></main><output role="status" hidden></output></body></html>

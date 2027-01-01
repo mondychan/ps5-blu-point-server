@@ -1,0 +1,6 @@
+fastapi
+uvicorn
+psutil
+argon2-cffi
+pyyaml
+httpx<0.29
