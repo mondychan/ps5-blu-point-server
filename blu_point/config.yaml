@@ -12,7 +12,7 @@ startup: application
 boot: auto
 init: true
 ingress: true
-ingress_port: 8787
+ingress_port: 0
 ingress_stream: true
 panel_admin: true
 panel_title: Blu-Point
@@ -21,9 +21,8 @@ backup: cold
 host_network: true
 privileged:
   - NET_RAW
-ingress_port: 0
 environment:
-  DEPLOYMENT_MODE: ingress
+  - DEPLOYMENT_MODE=ingress
 options:
   upload_mib: 8
   expanded_mib: 32

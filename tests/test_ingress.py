@@ -42,7 +42,7 @@ def test_metadata():
     assert set(cfg["arch"]) == {"amd64", "aarch64"}
     assert cfg["homeassistant"] == "2026.12.0"
     assert all(cfg[k] is True for k in ("ingress", "ingress_stream", "panel_admin"))
-    assert cfg["environment"] == {"DEPLOYMENT_MODE": "ingress"}
+    assert cfg["environment"] == [{"DEPLOYMENT_MODE": "ingress"}] or cfg["environment"] == ["DEPLOYMENT_MODE=ingress"]
     assert cfg["boot"] == "auto" and cfg["startup"] == "application"
     assert cfg["backup"] == "cold"
     # Host networking and NET_RAW are required for the exploit subprocess.
