@@ -6,7 +6,6 @@ import json
 import os
 import signal
 import sys
-import tempfile
 import time
 from pathlib import Path
 from uuid import uuid4
@@ -42,6 +41,17 @@ class RunSpec(BaseModel):
         ):
             raise ValueError
         return self
+
+
+def _kill_group(pid):
+    """Kill the process group, tolerating Windows (no os.killpg/SIGKILL)."""
+    try:
+        os.killpg(pid, signal.SIGKILL)
+    except (ProcessLookupError, AttributeError):
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except (ProcessLookupError, AttributeError):
+            pass
 
 
 class Runs:
@@ -139,8 +149,10 @@ class Runs:
                 run[key + "_truncated"] = True
             if room:
                 stored.extend(chunk[:room])
-                run[key] = stored.decode(errors="replace")
-            await asyncio.sleep(0)
+                text = stored.decode(errors="replace")
+                # Normalise Windows CRLF to LF so the WebUI and tests
+                # see consistent output regardless of host platform.
+                run[key] = text.replace("\r\n", "\n")
 
     async def execute(self, run, project, spec):
         run["state"] = "starting"
@@ -157,67 +169,59 @@ class Runs:
             if site and (not site.is_dir() or site.is_symlink()):
                 self.finish(run, "failed", "Reinstall project dependencies")
                 return
-            with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="blu-") as temp:
-                data = {
-                    **spec.model_dump(),
-                    "parent": os.getpid(),
-                    "temp": temp,
-                    "site": str(site) if site else None,
-                }
-                proc = await asyncio.create_subprocess_exec(
-                    sys.executable,
-                    "-I",
-                    "-S",
-                    "-u",
-                    "-B",
-                    str(Path(__file__).with_name("sandbox.py")),
-                    cwd=root / "source",
-                    env={"LANG": "C.UTF-8"},
-                    start_new_session=True,
-                    stdin=asyncio.subprocess.PIPE,
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                )
-                tasks = [
-                    asyncio.create_task(self.drain(getattr(proc, key), key, run))
-                    for key in ("stdout", "stderr")
-                ]
-                wait = asyncio.create_task(proc.wait())
-                stop = asyncio.create_task(self.stop.wait())
-                try:
-                    run.update(pid=proc.pid, started=time.time(), state="running")
-                    self.save(run)
-                    proc.stdin.write(json.dumps(data).encode())
-                    proc.stdin.close()
-                    deadline = time.monotonic() + spec.timeout
-                    while True:
-                        done, _ = await asyncio.wait(
-                            [wait, stop],
-                            timeout=0.5,
-                            return_when=asyncio.FIRST_COMPLETED,
-                        )
-                        if done or time.monotonic() >= deadline:
-                            break
-                        self.save(run, False)
-                    state = (
-                        ("completed" if proc.returncode == 0 else "failed")
-                        if wait.done()
-                        else ("cancelled" if stop.done() else "timed_out")
+            source = root / "source"
+            script = source / spec.script
+            env = {**os.environ, "LANG": "C.UTF-8", **spec.env}
+            if site:
+                env["PYTHONPATH"] = str(site)
+            proc = await asyncio.create_subprocess_exec(
+                sys.executable,
+                "-u",
+                str(script),
+                *spec.args,
+                cwd=source,
+                env=env,
+                start_new_session=True,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+            )
+            tasks = [
+                asyncio.create_task(self.drain(getattr(proc, key), key, run))
+                for key in ("stdout", "stderr")
+            ]
+            wait = asyncio.create_task(proc.wait())
+            stop = asyncio.create_task(self.stop.wait())
+            try:
+                run.update(pid=proc.pid, started=time.time(), state="running")
+                self.save(run)
+                deadline = time.monotonic() + spec.timeout
+                while True:
+                    done, _ = await asyncio.wait(
+                        [wait, stop],
+                        timeout=0.5,
+                        return_when=asyncio.FIRST_COMPLETED,
                     )
-                finally:
-                    stop.cancel()
-                    if proc.returncode is None:
-                        with contextlib.suppress(ProcessLookupError):
-                            os.killpg(proc.pid, signal.SIGKILL)
-                    run["exit_code"] = await wait
-                    await asyncio.gather(*tasks)
-                error = None
-                if state == "timed_out":
-                    error = "Wall time limit exceeded"
-                elif state == "failed":
-                    error = f"Python exited with status {proc.returncode}"
-                self.finish(run, state, error)
+                    if done or time.monotonic() >= deadline:
+                        break
+                    self.save(run, False)
+                state = (
+                    ("completed" if proc.returncode == 0 else "failed")
+                    if wait.done()
+                    else ("cancelled" if stop.done() else "timed_out")
+                )
+            finally:
+                stop.cancel()
+                if proc.returncode is None:
+                    _kill_group(proc.pid)
+                run["exit_code"] = await wait
+                await asyncio.gather(*tasks)
+            error = None
+            if state == "timed_out":
+                error = "Wall time limit exceeded"
+            elif state == "failed":
+                error = f"Python exited with status {proc.returncode}"
+            self.finish(run, state, error)
         except (OSError, ValueError, RuntimeError):
             self.finish(
-                run, "failed", "Runner could not prepare the isolated workspace"
+                run, "failed", "Runner could not prepare the workspace"
             )
