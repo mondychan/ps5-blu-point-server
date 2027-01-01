@@ -21,6 +21,7 @@ backup: cold
 host_network: true
 privileged:
   - NET_RAW
+ingress_port: 0
 environment:
   DEPLOYMENT_MODE: ingress
 options:

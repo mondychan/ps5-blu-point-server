@@ -64,13 +64,18 @@ def load_options(path):
 
 
 def _uvicorn_cmd():
+    port = os.getenv("INGRESS_PORT", "8787")
+    if port == "0":
+        # HAOS dynamic port: Supervisor sets INGRESS_PORT to the assigned value.
+        # If we still see 0, fall back to 8787.
+        port = "8787"
     return [
         "uvicorn",
         "app.main:app",
         "--host",
         "0.0.0.0",
         "--port",
-        "8787",
+        port,
         "--no-proxy-headers",
         "--no-access-log",
         "--limit-concurrency",

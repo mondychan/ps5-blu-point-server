@@ -3,8 +3,12 @@
 Downloads the repository tarball at the pinned commit into a local directory
 so that ``exploit.py`` and all its imports (poc.py, offsets.py, rop.py,
 chains/, external/) are available on disk.
+
+A manifest file records the SHA-256 of every extracted file so that
+``ensure()`` can detect tampering on subsequent calls.
 """
 
+import hashlib
 import io
 import os
 import shutil
@@ -14,6 +18,39 @@ import httpx
 
 REPO = "Gl0ttis/ps5-blu-point"
 ARCHIVE_URL = "https://github.com/{repo}/archive/{commit}.tar.gz"
+MANIFEST = ".blu-point-manifest"
+
+
+def _tree_hash(root):
+    """SHA-256 of every file under *root*, sorted by relative path."""
+    entries = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        for name in sorted(filenames):
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            if rel == MANIFEST:
+                continue
+            with open(full, "rb") as f:
+                entries.append(rel + "\0" + hashlib.sha256(f.read()).hexdigest())
+    entries.sort()
+    return hashlib.sha256("\n".join(entries).encode()).hexdigest()
+
+
+def _write_manifest(root):
+    """Write a manifest file recording the tree hash."""
+    path = os.path.join(root, MANIFEST)
+    with open(path, "w") as f:
+        f.write(_tree_hash(root))
+
+
+def _verify_manifest(root):
+    """Return True if the manifest matches the current tree."""
+    path = os.path.join(root, MANIFEST)
+    if not os.path.isfile(path):
+        return False
+    with open(path) as f:
+        stored = f.read().strip()
+    return stored == _tree_hash(root)
 
 
 def fetch(commit, dest):
@@ -61,6 +98,9 @@ def fetch(commit, dest):
         if not (source / "exploit.py").is_file():
             raise ValueError("exploit.py not found in archive")
 
+        # Write integrity manifest before moving into place.
+        _write_manifest(str(source))
+
         # Move to final location.
         final = dest / commit[:12]
         if final.exists():
@@ -72,8 +112,9 @@ def fetch(commit, dest):
 
 
 def ensure(commit, dest):
-    """Return the source root, fetching if not already present."""
+    """Return the source root, fetching if not already present or tampered."""
     target = dest / commit[:12]
     if target.is_dir() and (target / "exploit.py").is_file():
-        return target
+        if _verify_manifest(str(target)):
+            return target
     return fetch(commit, dest)

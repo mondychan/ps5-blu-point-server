@@ -40,7 +40,7 @@ def test_metadata():
     assert cfg["image"] == "ghcr.io/mondychan/ps5-blu-point-server"
     assert f"{cfg['image']}:{cfg['version']}" in (ROOT / ".env.example").read_text()
     assert set(cfg["arch"]) == {"amd64", "aarch64"}
-    assert cfg["homeassistant"] == "2026.12.0" and cfg["ingress_port"] == 8787
+    assert cfg["homeassistant"] == "2026.12.0"
     assert all(cfg[k] is True for k in ("ingress", "ingress_stream", "panel_admin"))
     assert cfg["environment"] == {"DEPLOYMENT_MODE": "ingress"}
     assert cfg["boot"] == "auto" and cfg["startup"] == "application"
@@ -48,6 +48,8 @@ def test_metadata():
     # Host networking and NET_RAW are required for the exploit subprocess.
     assert cfg.get("host_network") is True
     assert cfg.get("privileged") == ["NET_RAW"]
+    # Dynamic ingress port avoids collision with other host-network addons.
+    assert cfg.get("ingress_port") == 0
     # Reject everything else that would grant excessive host access.
     assert not set(cfg) & {
         "ports",
