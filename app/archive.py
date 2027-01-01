@@ -22,7 +22,7 @@ def inspect_file(name, data):
         or data[5] not in (1, 2)
         or data[6] != 1
     ):
-        raise ValueError
+        raise ValueError("Expected an ELF32 or ELF64 header with valid byte order")
     wide = data[4] == 2
     fmt = (
         ("<" if data[5] == 1 else ">") + "HHI" + ("QQQ" if wide else "III") + "IHHHHHH"
@@ -48,4 +48,35 @@ def inspect_file(name, data):
             width != expected or offset < header or offset + width * count > len(data)
         ):
             raise ValueError
+    if ph and sh and pn and sn and max(ph, sh) < min(ph + pe * pn, sh + se * sn):
+        raise ValueError("Overlapping header tables")
+    if not pn and kind == 2:
+        raise ValueError("Missing program headers")
+    for index in range(pn):
+        start = ph + index * pe
+        entry = struct.unpack_from(
+            fmt[0] + ("IIQQQQQQ" if wide else "IIIIIIII"), data, start
+        )
+        offset, size, mem = (
+            (entry[2], entry[5], entry[6]) if wide else (entry[1], entry[4], entry[5])
+        )
+        if offset + size > len(data) or (entry[0] == 1 and size > mem):
+            raise ValueError("Invalid segment extent")
+    for index in range(sn):
+        entry = struct.unpack_from(
+            fmt[0] + ("IIQQQQIIQQ" if wide else "IIIIIIIIII"), data, sh + index * se
+        )
+        if entry[1] not in (0, 8) and entry[4] + entry[5] > len(data):
+            raise ValueError("Invalid section extent")
     return record
+
+
+def metadata(data):
+    endian = "little" if data[5] == 1 else "big"
+    number = int.from_bytes(data[18:20], endian)
+    names = {3: "x86", 40: "ARM", 62: "x86-64", 183: "AArch64", 243: "RISC-V"}
+    return {
+        "bits": data[4] * 32,
+        "endian": endian,
+        "machine": names.get(number, f"EM_{number}"),
+    }

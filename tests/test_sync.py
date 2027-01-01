@@ -28,3 +28,28 @@ def test_update(monkeypatch, tmp_path):
     assert version.read_text().strip() == "1.0.3"
     assert "3 commits ahead" in (tmp_path / "summary.md").read_text()
     assert (tmp_path / ".env.example").read_text().endswith(":1.0.3")
+    assert json.loads((tmp_path / "upstream.previous.json").read_text()) == old
+    assert "Dependencies" in (tmp_path / "summary.md").read_text()
+
+
+def test_upstream_response(monkeypatch):
+    import pytest
+
+    from app import upstream
+
+    def query(sha):
+        transport = httpx.MockTransport(
+            lambda request: httpx.Response(200, json={"sha": sha, "tag_name": "v2"})
+        )
+        constructor = httpx.Client
+        with monkeypatch.context() as m:
+            m.setattr(
+                upstream.httpx,
+                "Client",
+                lambda **kw: constructor(transport=transport, **kw),
+            )
+            return upstream.latest()
+
+    assert query("a" * 40)["release"] == "v2"
+    with pytest.raises(ValueError):
+        query("truncated")

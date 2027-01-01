@@ -6,6 +6,8 @@ import logging
 import os
 import secrets
 import sqlite3
+import stat
+import tempfile
 import time
 from collections import deque
 from contextlib import asynccontextmanager
@@ -17,11 +19,13 @@ import yaml
 from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from .archive import CAPACITY, MAX_FILE, Record, inspect_file
+from .archive import CAPACITY, MAX_FILE, Record, inspect_file, metadata
+from .diagnostics import interfaces, snapshot
 from .integration import MockMonitor
 from .upstream import latest
 
@@ -29,7 +33,7 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.getenv("DATA_DIR", "/data"))
 PIN = json.loads((ROOT / "upstream.json").read_text())
 VERSION = (ROOT / "VERSION").read_text().strip()
-HTTPS = os.getenv("SECURE_COOKIE", "false") == "true"
+HTTPS = {"true": True, "false": False}[os.getenv("SECURE_COOKIE", "false")]
 HOSTS = os.getenv("MANAGEMENT_HOSTS", "localhost:8787,127.0.0.1:8787").split(",")
 COOKIE = "__Host-blupoint" if HTTPS else "blupoint"
 hasher = PasswordHasher()
@@ -65,6 +69,61 @@ def log(message, level="info"):
         db.execute("delete from logs where rowid <= (select max(rowid)-500 from logs)")
 
 
+def meta(key, default=None):
+    row = db.execute("select value from metadata where key=?", (key,)).fetchone()
+    return json.loads(row[0]) if row else default
+
+
+def remember(key, value):
+    db.execute("insert or replace into metadata values (?,?)", (key, json.dumps(value)))
+
+
+def atomic_write(path, data):
+    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
+        try:
+            tmp.write(data)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+            os.replace(tmp.name, path)
+        finally:
+            Path(tmp.name).unlink(missing_ok=True)
+
+
+def read_blob(f):
+    try:
+        fd = os.open(folder / f.digest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as stream:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode) or info.st_size != f.size:
+                raise ValueError
+            data = stream.read(MAX_FILE + 1)
+            if hashlib.sha256(data).hexdigest() != f.digest:
+                raise ValueError
+            return data
+    except (OSError, ValueError):
+        raise HTTPException(409, "Missing or damaged archive file")
+
+
+def inventory():
+    result = []
+    for f in records():
+        entry = f.model_dump()
+        try:
+            path = folder / f.digest
+            info = path.lstat()
+            if not stat.S_ISREG(info.st_mode) or info.st_size != f.size:
+                raise ValueError
+            with path.open("rb") as stream:
+                header = stream.read(20)
+            if header[:4] != b"\x7fELF":
+                raise ValueError
+            entry.update(metadata(header), status="present")
+        except (OSError, ValueError, IndexError):
+            entry.update(status="missing or damaged")
+        result.append(entry)
+    return result
+
+
 def settings():
     return Settings.model_validate(
         yaml.safe_load(db.execute("select document from config").fetchone()[0])
@@ -91,15 +150,21 @@ def store(s, files, blobs):
         raise HTTPException(409, "Duplicate filename")
     with db:
         for digest, data in blobs.items():
-            tmp = folder / ".upload"
-            tmp.write_bytes(data)
-            tmp.replace(folder / digest)
+            atomic_write(folder / digest, data)
         db.execute("delete from files")
         db.executemany(
             "insert into files values (?,?)",
             [(f.name, f.model_dump_json()) for f in files],
         )
         if s:
+            old = settings().interface
+            if old != s.interface:
+                remember("previous", old)
+            remember(
+                "baseline",
+                next((n for n in interfaces() if n["name"] == s.interface), None),
+            )
+            remember("revision", meta("revision", 0) + 1)
             db.execute("delete from config")
             db.execute(
                 "insert into config values (?)", (yaml.safe_dump(s.model_dump()),)
@@ -128,6 +193,8 @@ async def poll():
                     observation.update(
                         checked=int(time.time()), latest=current, error=False
                     )
+                    with db:
+                        remember("observation", observation)
                     if current != PIN:
                         log("Upstream metadata differs from pin")
             except (httpx.HTTPError, KeyError, TypeError, ValueError):
@@ -142,19 +209,27 @@ async def lifespan(app):
     os.umask(0o077)
     folder = DATA / "payloads"
     folder.mkdir(parents=True, exist_ok=True)
+    if folder.is_symlink() or (DATA / "manager.sqlite").is_symlink():
+        raise RuntimeError("Unsafe data path")
     db = sqlite3.connect(DATA / "manager.sqlite", check_same_thread=False)
+    if db.execute("pragma user_version").fetchone()[0] > 1:
+        raise RuntimeError("Unsupported newer database")
     db.executescript("""
+    begin immediate;
+    create table if not exists metadata(key text primary key,value text);
+    pragma user_version=1;
     create table if not exists admin(hash text);
     create table if not exists config(document text);
     create table if not exists files(name text primary key, record text);
     create table if not exists logs(event text);
     create table if not exists sessions(id text primary key,csrf text,expires integer);
     delete from sessions;
+    commit;
     """)
     with db:
         if not db.execute("select 1 from admin").fetchone():
             password = secrets.token_urlsafe(24)
-            (DATA / "initial-password").write_text(password + "\n")
+            atomic_write(DATA / "initial-password", (password + "\n").encode())
             db.execute("insert into admin values (?)", (hasher.hash(password),))
         if not db.execute("select 1 from config").fetchone():
             initial = Settings.model_validate(
@@ -165,6 +240,7 @@ async def lifespan(app):
             )
     attempts.clear()
     observation.clear()
+    observation.update(meta("observation", {}))
     apply(settings())
     cleanup(records())
     task = asyncio.create_task(poll())
@@ -176,6 +252,16 @@ async def lifespan(app):
 
 
 app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid_request(req, exc):
+    return JSONResponse(
+        {"detail": "Check the field types, version format and length limits."},
+        status_code=422,
+    )
+
+
 app.mount("/static", StaticFiles(directory=ROOT / "app/static"))
 
 
@@ -235,7 +321,7 @@ async def home():
 
 @app.get("/health")
 async def health():
-    db.execute("select 1").fetchone()
+    db.execute("select document from config").fetchone()
     return {"status": "ok"}
 
 
@@ -291,20 +377,27 @@ async def change(body: Login):
     return True
 
 
-def interfaces():
-    addresses = psutil.net_if_addrs()
-    return [
-        dict(
-            name=name,
-            up=stat.isup,
-            addresses=[
-                a.address
-                for a in addresses.get(name, [])
-                if a.family.name in ("AF_INET", "AF_INET6")
-            ],
-        )
-        for name, stat in psutil.net_if_stats().items()
-    ]
+@app.get("/api/diagnostics")
+async def diagnostics():
+    return snapshot(settings().interface, meta("baseline"), meta("previous"))
+
+
+@app.get("/api/config/{format}")
+async def export_settings(format: str):
+    data = settings().model_dump()
+    if format not in {"yaml", "json"}:
+        raise HTTPException(404)
+    return Response(
+        yaml.safe_dump(data) if format == "yaml" else json.dumps(data, indent=2),
+        media_type="application/" + format,
+        headers={"Content-Disposition": f'attachment; filename="settings.{format}"'},
+    )
+
+
+def check_revision(req):
+    expected = req.headers.get("if-match")
+    if expected is not None and expected != str(meta("revision", 0)):
+        raise HTTPException(409, "Settings changed elsewhere. Reload before saving.")
 
 
 @app.get("/api/state")
@@ -314,10 +407,11 @@ async def state(req: Request):
         version=VERSION,
         process=monitor.status(),
         config=settings(),
-        networks=interfaces(),
+        **await diagnostics(),
+        revision=meta("revision", 0),
         pin=PIN,
         updates=observation,
-        files=records(),
+        files=inventory(),
         initial=(DATA / "initial-password").exists(),
         logs=[
             json.loads(r[0])
@@ -327,7 +421,8 @@ async def state(req: Request):
 
 
 @app.post("/api/config")
-async def configure(body: Settings):
+async def configure(body: Settings, req: Request):
+    check_revision(req)
     if body.interface and body.interface not in psutil.net_if_stats():
         raise HTTPException(400, "Interface unavailable")
     store(body, records(), {})
@@ -338,10 +433,14 @@ async def configure(body: Settings):
 @app.post("/api/upload")
 async def upload(req: Request, name: str):
     data = await req.body()
+    if len(data) < 52:
+        raise HTTPException(400, "File is too short for an ELF header")
     try:
         f = inspect_file(name, data)
-    except ValueError:
-        raise HTTPException(400, "Invalid filename or ELF structure")
+    except ValidationError:
+        raise HTTPException(400, "Use a safe .elf filename and a file up to 8 MiB")
+    except ValueError as error:
+        raise HTTPException(400, str(error) or "Malformed ELF header or table bounds")
     store(None, records() + [f], {f.digest: data})
     log("Archived " + f.name)
     return True
@@ -361,10 +460,7 @@ async def delete(name: str):
 @app.get("/api/backup")
 async def backup():
     files = records()
-    blobs = {
-        d: base64.b64encode((folder / d).read_bytes()).decode()
-        for d in {f.digest for f in files}
-    }
+    blobs = {f.digest: base64.b64encode(read_blob(f)).decode() for f in files}
     return JSONResponse(
         Backup(version=1, settings=settings(), files=files, blobs=blobs).model_dump(),
         headers={"Content-Disposition": 'attachment; filename="blu-point.json"'},
@@ -375,6 +471,9 @@ async def backup():
 async def restore(req: Request):
     try:
         b = Backup.model_validate_json(await req.body())
+        check_revision(req)
+        if sum(f.size for f in b.files) > CAPACITY:
+            raise ValueError
         if {f.digest for f in b.files} != set(b.blobs):
             raise ValueError
         blobs = {
@@ -389,3 +488,25 @@ async def restore(req: Request):
     store(b.settings, b.files, blobs)
     log("Backup restored")
     return True
+
+
+@app.post("/api/config/import")
+async def import_settings(req: Request):
+    raw = await req.body()
+    try:
+        # A settings document is a single flat mapping of scalar values.
+        root = yaml.compose(raw, Loader=yaml.SafeLoader)
+        if not isinstance(root, yaml.MappingNode) or len(root.value) != 3:
+            raise ValueError
+        if any(
+            not isinstance(node, yaml.ScalarNode)
+            for pair in root.value
+            for node in pair
+        ):
+            raise ValueError
+        data = Settings.model_validate(yaml.safe_load(raw))
+    except (ValueError, yaml.YAMLError, RecursionError):
+        raise HTTPException(
+            400, "Expected three settings in a flat YAML or JSON document"
+        )
+    return await configure(data, req)
