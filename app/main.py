@@ -289,17 +289,30 @@ async def lifespan(app):
     )
     upstream_root = Path(os.getenv("UPSTREAM_ROOT", str(DATA / "upstream")))
     upstream_root.mkdir(parents=True, exist_ok=True)
-    try:
-        resolved = await asyncio.to_thread(ensure_upstream, PIN["commit"], upstream_root)
-    except (httpx.HTTPError, OSError, ValueError, tarfile.TarError):
-        resolved = None
-    app.state.exploit = exploit = ExploitSupervisor(db, log, resolved or upstream_root, folder)
+    app.state.exploit = exploit = ExploitSupervisor(db, log, upstream_root, folder)
+    app.state.upstream_fetching = True
     task = asyncio.create_task(poll())
+
+    async def fetch_upstream():
+        """Fetch upstream source in the background so the WebUI starts immediately."""
+        try:
+            resolved = await asyncio.to_thread(
+                ensure_upstream, PIN["commit"], upstream_root
+            )
+            exploit.upstream_root = resolved
+            log("Upstream source ready")
+        except (httpx.HTTPError, OSError, ValueError, tarfile.TarError) as exc:
+            log(f"Upstream fetch failed: {exc}", "warning")
+        finally:
+            app.state.upstream_fetching = False
+
+    fetch_task = asyncio.create_task(fetch_upstream())
     try:
         yield
     finally:
         task.cancel()
-        await asyncio.gather(task, return_exceptions=True)
+        fetch_task.cancel()
+        await asyncio.gather(task, fetch_task, return_exceptions=True)
         await exploit.close()
         await worker.close()
         db.close()
@@ -338,13 +351,42 @@ async def secure(req: Request, call_next):
     write = req.method != "GET"
     req.state.prefix = ""
     if INGRESS:
-        if (
-            path == "/health"
-            and not write
-            and req.client
-            and req.client.host == "127.0.0.1"
-        ):
+        local = req.client and req.client.host in ("127.0.0.1", "::1")
+        if path == "/health" and not write and local:
             return JSONResponse(await health())
+        if local:
+            # Direct access from localhost (debugging, curl, etc.) —
+            # treat like standalone mode without host check.
+            req.state.prefix = ""
+            origin = ("https://" if HTTPS else "http://") + host
+            if write:
+                if req.headers.get("origin") != origin or req.headers.get("x-manager") != "1":
+                    return Response(status_code=403)
+                length = req.headers.get("content-length")
+                if length is not None and (
+                    not length.isdecimal()
+                    or len(length) > 10
+                    or int(length) > LIMITS.get(path, 4096)
+                ):
+                    return Response(status_code=413)
+            if (
+                path not in ("/", "/health", "/api/login")
+                and not path.startswith("/static/")
+            ):
+                row = db.execute(
+                    "select csrf from sessions where id=? and expires>?",
+                    (sid(req), time.time()),
+                ).fetchone()
+                if not row:
+                    return Response(status_code=401)
+                if write and req.headers.get("x-csrf") != row[0]:
+                    return Response(status_code=403)
+                req.state.csrf = row[0]
+            response = await call_next(req)
+            response.headers.update(
+                {"content-security-policy": f"default-src 'self'; frame-ancestors 'none'"}
+            )
+            return response
         trusted = identity(req)
         if not trusted:
             return Response(status_code=403)
@@ -495,6 +537,7 @@ async def state(req: Request):
         process=application_status(),
         worker=worker.job.copy(),
         exploit=exploit.status,
+        upstream_fetching=app.state.upstream_fetching,
         config=settings(),
         **await diagnostics(),
         revision=meta("revision", 0),

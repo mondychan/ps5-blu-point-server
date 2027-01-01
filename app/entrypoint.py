@@ -63,12 +63,55 @@ def load_options(path):
             os.environ["PROJECT_" + name.upper()] = str(options[name])
 
 
+def _supervisor_ingress_port():
+    """Query the Supervisor API for the dynamic ingress port.
+
+    When ``ingress_port: 0`` is set in config.yaml, the Supervisor picks a
+    free port between 62000-65500 and stores it internally.  The app reads
+    it via the Supervisor Unix socket API (same as ``bashio::app.ingress_port``).
+    Returns None if the socket is unavailable or the request fails.
+    """
+    import http.client
+    import socket
+
+    sock_path = os.getenv(
+        "SUPERVISOR_SOCKET", "/run/supervisor/api/supervisor.sock"
+    )
+    if not os.path.exists(sock_path):
+        return None
+
+    token = os.getenv("SUPERVISOR_TOKEN", "")
+
+    try:
+        conn = http.client.HTTPConnection("localhost")
+        conn.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        conn.sock.connect(sock_path)
+        conn.putrequest("GET", "/addons/self/info")
+        if token:
+            conn.putheader("Authorization", f"Bearer {token}")
+        conn.endheaders()
+        resp = conn.getresponse()
+        if resp.status != 200:
+            return None
+        data = json.loads(resp.read())
+        port = data.get("ingress_port")
+        if port and isinstance(port, int) and port > 0:
+            return str(port)
+        return None
+    except Exception:
+        return None
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
 def _uvicorn_cmd():
     port = os.getenv("INGRESS_PORT", "8787")
     if port == "0":
-        # HAOS dynamic port: Supervisor sets INGRESS_PORT to the assigned value.
-        # If we still see 0, fall back to 8787.
-        port = "8787"
+        # HAOS dynamic port: try to read from Supervisor API first.
+        port = _supervisor_ingress_port() or "8787"
     return [
         "uvicorn",
         "app.main:app",

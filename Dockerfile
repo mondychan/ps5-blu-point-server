@@ -10,5 +10,5 @@ RUN python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r
 COPY VERSION upstream.json manager-defaults.yaml ./
 COPY app app
 EXPOSE 8787
-HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 CMD ["python","-c","import urllib.request; urllib.request.urlopen('http://127.0.0.1:8787/health',timeout=3)"]
+HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 CMD ["python", "/srv/app/healthcheck.py"]
 CMD ["python", "-I", "/srv/app/entrypoint.py"]
