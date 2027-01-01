@@ -2,7 +2,7 @@
 
 Self-hosted FastAPI console for one administrator. It shows manager uptime, firmware notes, container interfaces, pinned upstream metadata and recent activity. Settings and a private file archive persist in a Docker volume.
 
-The integration is a mock. There is no console communication, payload execution, exploit code or bundled third-party ELF. The manager checks public GitHub metadata without checking out upstream code.
+The local self-test checks the database, settings, file integrity and event loop. Selected files can be exported as a verified ZIP. There is no console communication, payload execution, exploit code or bundled third-party ELF. The manager checks public GitHub metadata without checking out upstream code.
 
 [Desktop screenshot](docs/desktop.png) · [Mobile screenshot](docs/mobile.png) · [Release notes](CHANGELOG.md)
 
@@ -31,7 +31,7 @@ Retrieve the generated administrator password once with `docker compose exec man
 ## Operator guides
 
 - [Deployment and recovery](DEPLOYMENT.md)
-- [Settings and mock contract](CONFIGURATION.md)
+- [Settings and local worker](CONFIGURATION.md)
 - [File archive and backup format](PAYLOADS.md)
 - [Topology and open decisions](NETWORK_ARCHITECTURE.md)
 - [Manual MikroTik VLAN planning](MIKROTIK_VLAN.md)
@@ -60,7 +60,7 @@ From a full checkout, run the following. For an existing deployment, take a cold
 
 ```bash
 test -f .env || cp .env.example .env
-export MANAGER_IMAGE=blu-point-local:0.2.0
+export MANAGER_IMAGE=blu-point-local:0.3.0
 docker compose build manager
 docker compose up -d --no-build --pull never --wait
 curl -fsS http://127.0.0.1:8787/health

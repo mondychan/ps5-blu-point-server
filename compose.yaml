@@ -1,7 +1,7 @@
 services:
   manager:
     # Application only. Keep the project bridge separate from host VLAN interfaces.
-    image: ${MANAGER_IMAGE:-ghcr.io/mondychan/ps5-blu-point-server:0.2.0}
+    image: ${MANAGER_IMAGE:-ghcr.io/mondychan/ps5-blu-point-server:0.3.0}
     build: .
     restart: unless-stopped
     ports:

@@ -26,7 +26,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .archive import CAPACITY, MAX_FILE, Record, inspect_file, metadata
 from .diagnostics import interfaces, snapshot
-from .integration import MockMonitor
+from .integration import application_status
+from .jobs import Worker
+from .packages import Selection, build, checked
 from .upstream import latest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -38,7 +40,7 @@ HOSTS = os.getenv("MANAGEMENT_HOSTS", "localhost:8787,127.0.0.1:8787").split(","
 COOKIE = "__Host-blupoint" if HTTPS else "blupoint"
 hasher = PasswordHasher()
 attempts = deque()
-monitor = MockMonitor()
+
 observation = {}
 
 
@@ -62,7 +64,7 @@ class Login(BaseModel):
 
 
 def log(message, level="info"):
-    event = dict(time=int(time.time()), level=level, message=message)
+    event = {"time": int(time.time()), "level": level, "message": message}
     logging.getLogger("uvicorn.error").info(json.dumps(event))
     with db:
         db.execute("insert into logs values (?)", (json.dumps(event),))
@@ -131,7 +133,6 @@ def settings():
 
 
 def apply(s):
-    monitor.configure(s.firmware, s.interface, log)
     if not s.check_updates:
         observation.clear()
 
@@ -144,6 +145,10 @@ def records():
 
 
 def store(s, files, blobs):
+    if worker.active:
+        raise HTTPException(
+            409, "Wait for the local test to finish or cancel it first."
+        )
     if len(files) > 128 or sum(f.size for f in files) > CAPACITY:
         raise HTTPException(413, "Archive capacity exceeded")
     if len({f.name for f in files}) != len(files):
@@ -205,7 +210,7 @@ async def poll():
 
 @asynccontextmanager
 async def lifespan(app):
-    global db, folder
+    global db, folder, worker
     os.umask(0o077)
     folder = DATA / "payloads"
     folder.mkdir(parents=True, exist_ok=True)
@@ -243,11 +248,15 @@ async def lifespan(app):
     observation.update(meta("observation", {}))
     apply(settings())
     cleanup(records())
+    app.state.export_lock = asyncio.Lock()
+    worker = Worker(db, log, self_test)
     task = asyncio.create_task(poll())
     try:
         yield
     finally:
         task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        await worker.close()
         db.close()
 
 
@@ -281,9 +290,11 @@ async def secure(req: Request, call_next):
             or req.headers.get("x-manager") != "1"
         ):
             return Response(status_code=403)
-        limit = {"/api/restore": 48 * 1024 * 1024, "/api/upload": MAX_FILE}.get(
-            path, 4096
-        )
+        limit = {
+            "/api/archive/export": 32768,
+            "/api/restore": 48 * 1024 * 1024,
+            "/api/upload": MAX_FILE,
+        }.get(path, 4096)
         length = req.headers.get("content-length", "")
         if (
             not length.isdecimal()
@@ -405,7 +416,8 @@ async def state(req: Request):
     return dict(
         csrf=req.state.csrf,
         version=VERSION,
-        process=monitor.status(),
+        process=application_status(),
+        worker=worker.job.copy(),
         config=settings(),
         **await diagnostics(),
         revision=meta("revision", 0),
@@ -510,3 +522,73 @@ async def import_settings(req: Request):
             400, "Expected three settings in a flat YAML or JSON document"
         )
     return await configure(data, req)
+
+
+async def self_test(stop):
+    if db.execute("PRAGMA quick_check(1)").fetchone() != ("ok",):
+        raise ValueError("Database check failed")
+    yield 10, "SQLite quick check passed"
+    settings()
+    files = records()
+    yield 20, f"Settings valid · {len(files)} archive entries"
+    for index, f in enumerate(files, 1):
+        if stop.is_set():
+            return
+        await asyncio.to_thread(checked, f, read_blob)
+        yield 20 + index * 50 // len(files), f"Verified {index}/{len(files)} files"
+    # Measure scheduler latency across two seconds, waking promptly on cancel.
+    peak = 0
+    for sample in range(1, 9):
+        start = time.monotonic()
+        try:
+            await asyncio.wait_for(stop.wait(), 0.25)
+            return
+        except TimeoutError:
+            peak = max(peak, time.monotonic() - start - 0.25)
+        if sample % 2 == 0:
+            yield (
+                70 + sample * 3,
+                f"Event loop · {sample}/8 samples · peak lag {peak * 1000:.0f} ms",
+            )
+
+
+class EmptyRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+@app.post("/api/jobs/self-test", status_code=202)
+async def start_job(body: EmptyRequest):
+    return worker.start()
+
+
+@app.get("/api/jobs")
+async def job_status():
+    return worker.job.copy()
+
+
+@app.get("/api/jobs/{job_id}")
+async def get_job(job_id: str):
+    return worker.get(job_id)
+
+
+@app.post("/api/jobs/{job_id}/cancel")
+async def cancel_job(job_id: str, body: EmptyRequest):
+    return await worker.cancel(job_id)
+
+
+@app.post("/api/archive/export")
+async def export_files(selection: Selection):
+    if app.state.export_lock.locked():
+        raise HTTPException(409, "Another export is in progress")
+    async with app.state.export_lock:
+        data = await asyncio.to_thread(build, selection.files, records(), read_blob)
+    digest = hashlib.sha256(data).hexdigest()
+    log(f"Verified export of {len(selection.files)} files · SHA-256 {digest}")
+    return Response(
+        data,
+        media_type="application/zip",
+        headers={
+            "Content-Disposition": 'attachment; filename="blu-point-files.zip"',
+            "X-Package-SHA256": digest,
+        },
+    )

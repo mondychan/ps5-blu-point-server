@@ -1,32 +1,19 @@
-"""Read-only health contract. No file access, device control or network I/O."""
+"""Local application telemetry. No console integration is connected."""
 
-from collections.abc import Callable
-from typing import Protocol
+import time
 
 import psutil
 
 
-class Monitor(Protocol):
-    def configure(
-        self, firmware: str, interface: str, log: Callable[[str], None]
-    ) -> None: ...
-    def status(self) -> dict: ...
-
-
-class MockMonitor:
-    def configure(self, firmware, interface, log):
-        self.firmware = firmware
-        self.interface = interface
-        log("Mock configuration loaded")
-
-    def status(self):
-        p = psutil.Process()
-        return dict(
-            mode="Mock",
-            process="Manager",
-            pid=p.pid,
-            started=p.create_time(),
-            state=p.status(),
-            firmware=self.firmware,
-            interface=self.interface,
-        )
+def application_status():
+    process = psutil.Process()
+    started = process.create_time()
+    return {
+        "process": "FastAPI manager",
+        "pid": process.pid,
+        "state": process.status(),
+        "started": started,
+        "uptime": max(0, int(time.time() - started)),
+        "rss": process.memory_info().rss,
+        "console_connected": False,
+    }

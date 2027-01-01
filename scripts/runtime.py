@@ -1,6 +1,9 @@
 """Run against a disposable CI service, never a production data directory."""
 
+import hashlib
 import sys
+import time
+from pathlib import Path
 
 import httpx
 
@@ -27,12 +30,28 @@ with httpx.Client(
     else:
         assert state["config"]["firmware"] == "1.23"
         assert state["files"][0]["status"] == "present"
-        assert state["version"] == open("VERSION").read().strip()
+        assert state["version"] == Path("VERSION").read_text().strip()
         assert (
             client.get("/api/backup").raise_for_status().json()["files"][0]["name"]
             == "sample.elf"
         )
         assert client.get("/api/diagnostics").json()["networks"]
+        job = client.post("/api/jobs/self-test", json={}).raise_for_status().json()
+        for _ in range(60):
+            status = client.get("/api/jobs/" + job["id"]).raise_for_status().json()
+            if status["state"] == "completed":
+                break
+            time.sleep(0.1)
+        assert status["exit_status"] == 0
+        entry = {key: state["files"][0][key] for key in ("name", "digest", "size")}
+        package = client.post(
+            "/api/archive/export", json={"files": [entry]}
+        ).raise_for_status()
+        assert (
+            hashlib.sha256(package.content).hexdigest()
+            == package.headers["x-package-sha256"]
+        )
+        print("Container self-test and ZIP digest passed")
     client.post("/api/logout", json={}).raise_for_status()
     assert client.get("/api/state").status_code == 401
     print(mode, "passed")

@@ -1,7 +1,9 @@
 """Optional Chromium smoke test. Use a fresh local DATA_DIR only."""
 
 import os
+import struct
 from pathlib import Path
+from zipfile import ZipFile
 
 from playwright.sync_api import sync_playwright
 
@@ -33,6 +35,61 @@ def main():
             page.reload()
             page.wait_for_selector('#interfaces:has-text("selected")')
             assert page.input_value("#firmware") == "1.00"
+            page.click("#start")
+            page.wait_for_selector("#cancel")
+            assert page.is_hidden("#start")
+            page.click("#cancel")
+            page.wait_for_selector('#jobState:has-text("cancelled")')
+            page.click("#start")
+            page.wait_for_selector('#jobState:has-text("completed")')
+            assert page.is_hidden("#cancel") and page.is_visible("#start")
+            elf = (
+                b"\x7fELF\x02\x01\x01"
+                + bytes(9)
+                + struct.pack(
+                    "<HHIQQQIHHHHHH", 1, 62, 1, 0, 0, 64, 0, 64, 0, 0, 64, 1, 0
+                )
+                + bytes(64)
+            )
+            for name in ("sample-a.elf", "sample-b.elf"):
+                page.set_input_files(
+                    "#file",
+                    {
+                        "name": name,
+                        "mimeType": "application/octet-stream",
+                        "buffer": elf,
+                    },
+                )
+                page.get_by_role("checkbox", name=name).check()
+            page.get_by_role("checkbox", name="sample-b.elf").uncheck()
+            assert page.inner_text("#selectedCount") == "1 selected"
+            page.get_by_role("checkbox", name="sample-b.elf").check()
+            page.get_by_role("button", name="Move sample-b.elf up").click()
+            with page.expect_download() as package:
+                page.click("#export")
+            path = package.value.path()
+            with ZipFile(path) as archive:
+                assert archive.namelist() == [
+                    "manifest.json",
+                    "files/sample-b.elf",
+                    "files/sample-a.elf",
+                ]
+            page.click("#archive summary")
+            page.set_input_files("#verify", path)
+            page.wait_for_selector('#verification:has-text("matches")')
+            page.set_input_files(
+                "#verify",
+                {
+                    "name": "damaged.zip",
+                    "mimeType": "application/zip",
+                    "buffer": b"changed",
+                },
+            )
+            page.wait_for_selector('#verification:has-text("mismatch")')
+            page.set_input_files("#verify", path)
+            page.wait_for_selector('#verification:has-text("matches")')
+            page.wait_for_selector("output", state="hidden")
+            page.evaluate("window.scrollTo(0,0)")
             assert page.evaluate("document.body.scrollWidth") <= width
             page.screenshot(
                 path=f"docs/{kind}.png",
@@ -40,6 +97,13 @@ def main():
                 mask=[page.locator("#interfaces code")],
                 mask_color="#263953",
             )
+            for count in (1, 0):
+                page.once("dialog", lambda dialog: dialog.accept())
+                page.locator("#files button").first.click()
+                page.wait_for_function(
+                    '(count)=>document.querySelectorAll("#files button").length===count',
+                    arg=count,
+                )
             page.click("#exit")
             page.wait_for_selector("#pass")
             page.close()

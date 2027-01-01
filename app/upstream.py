@@ -22,4 +22,4 @@ def latest(token=None):
         tag is not None and not re.fullmatch(r"[A-Za-z0-9._+/-]{1,100}", tag)
     ):
         raise ValueError("Unexpected GitHub metadata")
-    return dict(commit=sha, release=tag)
+    return {"commit": sha, "release": tag}
