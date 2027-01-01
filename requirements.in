@@ -3,5 +3,5 @@ uvicorn
 psutil
 argon2-cffi
 pyyaml
-httpx<0.29
+httpx<0.30
 scapy
