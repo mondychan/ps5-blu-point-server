@@ -1,4 +1,4 @@
-FROM python:3.11-slim-bookworm
+FROM python:3.15-slim-bookworm
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1
 LABEL org.opencontainers.image.source="https://github.com/mondychan/ps5-blu-point-server" \
       io.hass.name="Blu-Point Server" io.hass.type="addon"
