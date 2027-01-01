@@ -24,7 +24,7 @@ def prepare(path, nested=False):
         for root, dirs, files, dir_fd in os.fwalk(
             ".", dir_fd=fd, follow_symlinks=False
         ):
-            if not nested and ((root != "." and dirs) or set(dirs) - {"payloads"}):
+            if not nested and ((root != "." and dirs) or set(dirs) - {"payloads", "upstream"}):
                 raise RuntimeError("Unexpected manager directory")
             for name in dirs + files:
                 info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
