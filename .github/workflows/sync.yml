@@ -1,0 +1,43 @@
+name: Check upstream
+on:
+  schedule:
+    - cron: '17 */6 * * *'
+  workflow_dispatch:
+concurrency: upstream-sync
+permissions:
+  contents: write
+  pull-requests: write
+jobs:
+  observe:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - run: pip install -r requirements.txt && pip install pytest
+      - name: Compare metadata
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python -m scripts.sync
+      - if: hashFiles('summary.md') != ''
+        run: scripts/check.sh
+      - name: Propose tested change
+        if: hashFiles('summary.md') != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name github-actions
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          branch=automation/upstream
+          git switch -c "$branch"
+          git add VERSION upstream.json .env.example compose.yaml
+          git commit -m "Refresh upstream metadata"
+          git fetch origin '+refs/heads/*:refs/remotes/origin/*'
+          git push --force-with-lease origin "HEAD:refs/heads/$branch"
+          if [ -n "$(gh pr list --head "$branch" --base main --json number --jq '.[0].number // empty')" ]; then
+            gh pr edit "$branch" --body-file summary.md
+          else
+            gh pr create --head "$branch" --base main --title "Refresh upstream metadata" --body-file summary.md
+          fi

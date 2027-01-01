@@ -1,0 +1,8 @@
+*
+!requirements.txt
+!app
+!app/**
+!config.yaml
+!VERSION
+!upstream.json
+**/__pycache__
