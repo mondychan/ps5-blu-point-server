@@ -45,8 +45,23 @@ check_updates: true
 | GET /api/state | Includes diagnostics, settings revision, upstream status and archive inventory |
 | POST /api/upload?name=example.elf | Raw binary archive upload |
 | POST /api/delete?name=example.elf | Remove the named archive entry |
-| GET /api/backup and POST /api/restore | Export and replace settings plus archive in backup format v1 |
+| GET /api/backup and POST /api/restore | Export and replace settings plus archive and projects in backup format v2. Legacy v1 restores leave projects unchanged |
 
 Use the authenticated same-origin dashboard. Writes require Origin, X-Manager set to 1, the session cookie and X-CSRF from state. The UI sends the decimal settings revision as If-Match for settings writes and restore. A stale revision returns 409. Legacy clients omitting this header still use last-write-wins. Stop editing and reload after a conflict.
 
 The Network card always operates in read-only mode. It reports MAC, IPv4, IPv6, operational state and MTU. Saving settings takes a new comparison snapshot of the selected interface. Previous selection is retained when switching away from a named interface. Warnings compare live properties against this snapshot and flag missing or down links. A changed Docker MAC or IP after recreation can legitimately trigger a warning. The firmware field is an operator note. The dashboard does not classify hardware compatibility.
+
+## Project limits
+
+Change the Home Assistant app options and restart, or set the Compose variables in .env and recreate the service. All values are positive integers. Keep limits large enough to read existing projects and restore their backups.
+
+| App option | Compose variable | Default | Maximum |
+| --- | --- | ---: | ---: |
+| upload_mib | PROJECT_UPLOAD_MIB | 8 | 16 |
+| expanded_mib | PROJECT_EXPANDED_MIB | 32 | 64 |
+| entries | PROJECT_ENTRIES | 512 | 2048 |
+| ratio | PROJECT_RATIO | 100 | 1000 |
+| timeout | PROJECT_TIMEOUT | 60 seconds | 600 seconds |
+| output_kib | PROJECT_OUTPUT_KIB | 32 per stream | 128 per stream |
+
+See [project endpoints](PROJECTS.md) and [execution endpoints](EXECUTION.md). The manager accepts up to 72 MiB for a JSON restore.

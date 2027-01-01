@@ -24,7 +24,7 @@ def idle(worker):
 
 def describe(p, ok, details=False):
     return {
-        **{k: v for k, v in p.items() if k not in {"files", "dirs"}},
+        **{k: v for k, v in p.items() if k not in {"files", "dirs", "environment"}},
         "count": len(p["files"]),
         "valid": ok,
         **({"paths": sorted(p["files"]), "directories": p["dirs"]} if details else {}),
@@ -132,7 +132,9 @@ async def dependencies(req: Request, uid: str):
         with lib.db:
             lib.save(p)
         try:
-            packages = await asyncio.to_thread(install, lib.root / uid, p)
+            packages, p["environment"] = await asyncio.to_thread(
+                install, lib.root / uid, p
+            )
         except (
             OSError,
             ValueError,
@@ -165,10 +167,7 @@ async def start(req: Request, uid: str, spec: RunSpec):
 
 @router.get("/runs")
 async def history(req: Request):
-    return [
-        {k: v for k, v in r.items() if k not in {"stdout", "stderr"}}
-        for r in owner(req).runs.history()
-    ]
+    return owner(req).runs.history(summary=True)
 
 
 @router.delete("/runs/history")

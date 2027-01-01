@@ -231,3 +231,34 @@ def test_persistence(tmp_path, monkeypatch):
         assert c.get(p).json()["valid"]
         assert c.get(url).json() == r
         assert c.get(RUN + "/lost").json()["state"] == "interrupted"
+
+
+def test_isolation(client):
+    auth(client)
+    path = add(
+        client,
+        """import os,socket
+for op in [os.fork, socket.socket, lambda: open('/proc/self/environ'),lambda: open('/tmp/untrusted-test','w')]:
+    try: op()
+    except PermissionError: continue
+    raise AssertionError('unexpected access')
+print('ok')
+""",
+    )
+    result = wait(client, start(client, path))
+    assert result["stdout"] == "ok\n", result["stderr"]
+
+
+def test_orphan_and_duplicate(client, tmp_path):
+    auth(client)
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as z:
+        z.writestr("same.py", "test")
+        with pytest.warns(UserWarning):
+            z.writestr("same.py", "more")
+    assert client.post(UPLOAD, content=out.getvalue()).status_code == 400
+    orphan = tmp_path / "projects" / ("a" * 32)
+    orphan.mkdir()
+    (orphan / "original.zip").write_bytes(b"incomplete")
+    main.worker.library.clean()
+    assert not orphan.exists()

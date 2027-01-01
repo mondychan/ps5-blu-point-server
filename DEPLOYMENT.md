@@ -11,7 +11,7 @@
 
 In **Settings → System → Backups**, create a backup including **Blu-Point Server**. The app uses a cold backup, so allow a brief stop. Download the backup and keep its encryption key separately. Before an update, verify that the backup lists the app. Restore the app from that backup, start it and verify the settings, latest job, archive hashes and local self-test. Keep the repository installed and the matching image available.
 
-Supervisor mounts private storage at `/data`. The launcher prepares only `/data/manager` and runs FastAPI as UID/GID 10001. The database and archive stay there across restarts. To migrate from standalone, download a manager JSON backup and restore it in the app. That replaces settings and archived files only. Job history, credentials and activity are excluded from portable JSON.
+Supervisor mounts private storage at `/data`. The launcher prepares `/data/manager` and `/data/projects` and runs FastAPI as UID/GID 10001. Both directories persist across restarts and cold app backups. To migrate from standalone, download a manager JSON backup and restore it in the app. Version 2 replaces settings, archived files and project ZIPs. Reinstall bundled dependencies after JSON restore. Job history, credentials and activity are excluded from portable JSON.
 
 ## Application deployment on Ubuntu or Debian
 
@@ -87,3 +87,9 @@ kill "$server_pid"
 ```
 
 Remove the temporary directory after inspecting the result. It contains a temporary login password.
+
+## Upgrading from 0.4.0
+
+Take a cold backup before upgrading. Keep the existing volume. Startup migrates SQLite to schema 2. For rollback, restore the pre-upgrade cold backup with the previous image. A branch build becomes available through Home Assistant only after a reviewed release and matching public image.
+
+Use a Linux kernel with Landlock ABI 3 or newer enabled, container support for Landlock and seccomp, and writable private /dev/shm. The image includes libseccomp. After upgrading, open Projects and run a small ZIP containing a Python file with `print("ready")`. Confirm exit 0, restart and reopen the result. If isolation fails, leave protection mode enabled. See [troubleshooting](TROUBLESHOOTING.md).

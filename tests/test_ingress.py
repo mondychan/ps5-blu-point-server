@@ -161,3 +161,34 @@ def test_no_auto_switch(client):
     assert (
         "frame-ancestors 'none'" in client.get("/").headers["content-security-policy"]
     )
+
+
+def test_ingress_project(ingress):
+    from .test_projects import UPLOAD, archive, start, wait
+
+    data = archive({"src/test.py": "print('nested')"})
+    assert ingress.post(UPLOAD, content=data).status_code == 403
+    ingress.headers["X-CSRF"] = ingress.get("/api/state").json()["csrf"]
+    item = (
+        ingress.post(UPLOAD, content=iter([data[:4], data[4:]]))
+        .raise_for_status()
+        .json()
+    )
+    path = "/api/projects/" + item["id"]
+    assert ingress.get(path + "/download").content == data
+    assert wait(ingress, start(ingress, path))["stdout"] == "nested\n"
+
+
+def test_options(tmp_path, monkeypatch):
+    from app.entrypoint import load_options
+
+    monkeypatch.setenv("PROJECT_TIMEOUT", "20")
+    path = tmp_path / "options.json"
+    path.write_text('{"timeout":10,"extra":"ignore"}')
+    load_options(path)
+    from app.projects import limit
+
+    assert limit("TIMEOUT", 60, 600) == 10
+    path.write_text('{"timeout":"bad"}')
+    with pytest.raises(ValueError):
+        load_options(path)

@@ -7,6 +7,7 @@
     <link rel="stylesheet" href="__PREFIX__/static/style.css" />
     <script defer src="__PREFIX__/static/sha256.min.js"></script>
     <script defer src="__PREFIX__/static/ui.js"></script>
+    <script defer src="__PREFIX__/static/projects.js"></script>
   </head>
   <body>
     <header>
@@ -38,8 +39,9 @@
         </div>
         <nav>
           <a href="#overview">Overview</a><a href="#worker">Self-test</a
-          ><a href="#diagnostics">Network</a><a href="#archive">Archive</a
-          ><a href="#activity">Activity</a><a href="#admin">Administration</a>
+          ><a href="#diagnostics">Network</a><a href="#projects">Projects</a
+          ><a href="#archive">Archive</a><a href="#activity">Activity</a
+          ><a href="#admin">Administration</a>
         </nav>
         <a id="notice" href="#admin" hidden>Change your initial password in Administration →</a>
         <div class="grid" id="overview">
@@ -112,6 +114,65 @@
             <div id="interfaces"></div>
           </article>
         </div>
+        <article id="projects">
+          <div class="row">
+            <h2>Python projects</h2>
+            <button id="uploadProject" class="primary">＋ Upload ZIP</button>
+          </div>
+          <input type="file" id="projectZip" accept=".zip" hidden />
+          <p id="pythonVersion"></p>
+          <div id="library"></div>
+          <div id="inspector" hidden>
+            <div class="grid line">
+              <div>
+                <b id="projectName"></b>
+                <p id="dependencyState"></p>
+                <button id="install">Install bundled dependencies</button>
+                <div id="tree"></div>
+              </div>
+              <div>
+                <b id="sourceName"></b>
+                <pre id="source" tabindex="0"></pre>
+                <form id="launch" hidden>
+                  <label
+                    >Arguments · JSON array<input id="arguments" value="[]" autocomplete="off"
+                  /></label>
+                  <label
+                    >Environment · JSON object<input id="environment" value="{}" autocomplete="off"
+                  /></label>
+                  <label
+                    >Timeout in seconds<input id="timeout" type="number" min="1" required
+                  /></label>
+                  <button class="primary" id="runScript">Run</button>
+                </form>
+              </div>
+            </div>
+          </div>
+          <div class="row line">
+            <h2>Run history</h2>
+            <button id="refreshRuns">Refresh output</button>
+            <button id="clearRuns">Clear history</button>
+          </div>
+          <label>Open execution<select id="runList"></select></label>
+          <div id="result" hidden>
+            <div class="row">
+              <b id="executionState" role="status"></b>
+              <button id="stopRun">Stop</button>
+            </div>
+            <p id="executionInfo"></p>
+            <div class="grid">
+              <div>
+                stdout
+                <pre id="stdout"></pre>
+              </div>
+              <div>
+                stderr
+                <pre id="stderr"></pre>
+              </div>
+            </div>
+          </div>
+          <p id="projectNotice" role="status"></p>
+        </article>
         <article id="archive">
           <div class="row">
             <h2>File archive</h2>
@@ -157,7 +218,8 @@
           <article>
             <h2>Backup &amp; restore</h2>
             <p>
-              Includes settings and archived files. Credentials and activity stay on this server.
+              Includes settings, archived files and original project ZIPs. Credentials and activity
+              stay on this server.
             </p>
             <a class="button" href="__PREFIX__/api/backup">Download backup</a>
             <button id="restore">Restore</button

@@ -190,6 +190,7 @@ def checked(path, expected):
     if (
         path.is_symlink()
         or not path.is_file()
+        or path.stat().st_nlink != 1
         or path.stat().st_size > max(EXPANDED, UPLOAD)
     ):
         raise ValueError
@@ -215,6 +216,20 @@ def valid(root, project):
             else:
                 files[name] = project["files"][name]
                 checked(entry, files[name])
+        if project["dependencies"] == "installed":
+            env = path / "env"
+            if not env.is_dir() or env.is_symlink():
+                return False
+            found = {}
+            for entry in env.rglob("*"):
+                if entry.is_symlink():
+                    return False
+                if not entry.is_dir():
+                    name = entry.relative_to(env).as_posix()
+                    found[name] = project["environment"][name]
+                    checked(entry, found[name])
+            if found != project["environment"]:
+                return False
         return files == project["files"] and sorted(dirs) == project["dirs"]
     except (KeyError, OSError, ValueError):
         return False
@@ -226,6 +241,12 @@ class Library:
         root.mkdir(mode=0o700, exist_ok=True)
         if root.is_symlink():
             raise RuntimeError("Unsafe projects root")
+        for p in self.all():
+            if (
+                not re.fullmatch("[0-9a-f]{32}", p["id"])
+                or (root / p["id"]).is_symlink()
+            ):
+                raise RuntimeError("Unsafe project directory")
         self.clean()
         with db:
             for p in self.all():

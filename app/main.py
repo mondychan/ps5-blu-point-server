@@ -161,11 +161,9 @@ def records():
     ]
 
 
-def store(s, files, blobs, projects=None):
-    if worker.active or (worker.lock.locked() and projects is None and s is None):
-        raise HTTPException(
-            409, "Wait for the local test to finish or cancel it first."
-        )
+def store(s, files, blobs, projects=None, *, restoring=False):
+    if worker.active or (worker.lock.locked() and not restoring):
+        raise HTTPException(409, "Wait for the current operation to finish.")
     if len(files) > 128 or sum(f.size for f in files) > CAPACITY:
         raise HTTPException(413, "Archive capacity exceeded")
     if len({f.name for f in files}) != len(files):
@@ -573,7 +571,7 @@ async def restore(req: Request):
                 else None
             )
             check_revision(req)
-            store(b.settings, b.files, blobs, staged)
+            store(b.settings, b.files, blobs, staged, restoring=True)
         except ValueError:
             raise HTTPException(400, "Invalid project backup") from None
         finally:

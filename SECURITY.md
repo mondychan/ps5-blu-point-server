@@ -19,3 +19,11 @@ New files use private temporary files, fsync and atomic replacement. Backup read
 The importer uses PyYAML SafeLoader and accepts only three scalar fields. Invalid request bodies are excluded from validation responses. Archive names and sign-in events remain visible in administrator logs. Avoid sensitive filenames. Invalid SECURE_COOKIE values stop startup. Login throttling is process-local and resets on restart.
 
 Tests exercise expired sessions, CSRF, stale writes, invalid settings, malformed headers, missing files, symlinks, password rotation and migration. This review does not certify the service for Internet exposure.
+
+## Offline execution
+
+The administrator can now run uploaded Python locally. Treat ZIPs and wheels as untrusted and review them first. The manager launches an isolated interpreter with a clean environment, closed inherited descriptors except standard streams and disabled site startup hooks. Landlock restricts file contents to the interpreter library tree, selected source, installed project packages and private scratch space. Only scratch space is writable. Seccomp restricts system calls. Missing kernel protections prevent execution.
+
+Manager and child share the container's unprivileged UID 10001 and kernel. They have separate address spaces and syscall policies. This design provides no separate Unix identity, virtual machine or per-job cgroup. File metadata can remain visible. Resource limits reduce risk, but shared memory exhaustion, kernel flaws and denial of service remain possible. Keep administration private and avoid hostile multi-tenant use. Never grant additional capabilities to fix a failed run. Review [execution limits](EXECUTION.md) before enabling access.
+
+Arguments and environment values are omitted from stored run metadata. Output and source files may contain sensitive data. Protect the volume and backups. Clearing history removes SQLite records without guaranteeing forensic erasure.

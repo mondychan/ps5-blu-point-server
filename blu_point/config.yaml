@@ -20,3 +20,17 @@ panel_icon: mdi:server
 backup: cold
 environment:
   DEPLOYMENT_MODE: ingress
+options:
+  upload_mib: 8
+  expanded_mib: 32
+  entries: 512
+  ratio: 100
+  timeout: 60
+  output_kib: 32
+schema:
+  upload_mib: int(1,16)
+  expanded_mib: int(1,64)
+  entries: int(1,2048)
+  ratio: int(1,1000)
+  timeout: int(1,600)
+  output_kib: int(1,128)

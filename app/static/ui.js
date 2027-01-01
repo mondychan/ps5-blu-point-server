@@ -14,6 +14,7 @@ function toast(message) {
   timer = setTimeout(() => (out.hidden = true), 3500)
 }
 function signedOut() {
+  window.projectsPanel?.reset()
   csrf = null
   $('newpass').value = ''
   $('expected').value = ''
@@ -31,13 +32,13 @@ function signedOut() {
     $('loading').hidden = false
   }
 }
-async function request(path, data) {
+async function request(path, data, method = 'POST') {
   const r = await fetch(
     prefix + '/api/' + path,
     data === undefined
       ? { signal: AbortSignal.timeout(12000) }
       : {
-          method: 'POST',
+          method,
           headers: {
             'X-Manager': '1',
             ...(revision === undefined ? {} : { 'If-Match': String(revision) }),
@@ -58,6 +59,7 @@ async function request(path, data) {
           : 'Request rejected. Check your input.',
     )
   }
+  if (r.headers.get('content-type')?.startsWith('text/plain')) return r.text()
   return path === 'archive/export' ? r : r.json()
 }
 function node(tag, text) {
@@ -74,6 +76,7 @@ function item(...children) {
 function render(s) {
   $('loading').hidden = true
   csrf = s.csrf
+  window.projectsPanel?.load(s)
   $('dashboard').hidden = false
   $('exit').hidden = $('account').hidden = Boolean(prefix)
   $('login').hidden = true
@@ -192,6 +195,7 @@ async function run(path, data) {
       return
     }
     if (['config', 'config/import', 'restore', 'login'].includes(path)) dirty = false
+    if (path === 'restore') window.projectsPanel.reset()
     await refresh()
     if (path !== 'login' && !path.startsWith('jobs/') && path !== 'archive/export')
       toast('Changes saved')
@@ -228,7 +232,7 @@ $('restore').onclick = () => $('backup').click()
 for (const id of ['file', 'backup'])
   $(id).onchange = (e) => {
     const file = e.target.files[0]
-    if (file && (id === 'file' || confirm('Replace all settings and files with this backup?')))
+    if (file && (id === 'file' || confirm('Replace settings, archived files and any included project library with this backup?')))
       run(id === 'file' ? 'upload?name=' + encodeURIComponent(file.name) : 'restore', file)
     e.target.value = ''
   }
