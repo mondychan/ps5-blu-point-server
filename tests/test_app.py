@@ -17,15 +17,6 @@ ELF = (
 )
 
 
-@pytest.fixture
-def client(tmp_path, monkeypatch):
-    monkeypatch.setattr(main, "DATA", tmp_path)
-    monkeypatch.setattr(main, "latest", lambda: dict(commit="1" * 40, release="test"))
-    monkeypatch.setattr(main, "HOSTS", ["localhost:8787"])
-    with TestClient(main.app, base_url=HOST, headers=HEADERS) as c:
-        yield c
-
-
 def auth(c, password=None):
     password = password or (main.DATA / "initial-password").read_text().strip()
     assert c.post("/api/login", json={"password": password}).status_code == 200
@@ -64,7 +55,7 @@ def test_password(client):
 
 def test_config(client):
     auth(client)
-    body = dict(interface="missing.123", firmware="12.00", check_updates=False)
+    body = {"interface": "missing.123", "firmware": "12.00", "check_updates": False}
     assert client.post("/api/config", json=body).status_code == 400
     body["interface"] = ""
     assert client.post("/api/config", json=body).is_success
@@ -189,7 +180,7 @@ def test_network(client, monkeypatch):
         diagnostics, "interfaces", lambda: [{**interface, "up": False, "mtu": 1}]
     )
     assert len(client.get("/api/diagnostics").json()["warnings"]) == 2
-    monkeypatch.setattr(diagnostics, "interfaces", lambda: [])
+    monkeypatch.setattr(diagnostics, "interfaces", list)
     assert "missing" in client.get("/api/diagnostics").json()["warnings"][0]
     data["interface"] = ""
     assert client.post("/api/config", json=data).is_success

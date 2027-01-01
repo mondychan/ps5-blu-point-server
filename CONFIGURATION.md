@@ -14,13 +14,15 @@ The interface list comes from the container network namespace. An eth0 here typi
 
 ## Site defaults
 
-Keep `interface: ""` for the mock. Neither `end0` on the Pi nor a proposed VLAN 50 child is imported into the manager. A restored interface name is only a label until a matching interface exists in this namespace. The diagnostics API cannot observe RouterOS membership, hardware offload, VLAN leakage or the PS5. A down or changed Docker link is a container event.
+Keep `interface: ""` for local-only use. Neither `end0` on the Pi nor a proposed VLAN 50 child is imported into the manager. A restored interface name is only a label until a matching interface exists in this namespace. The diagnostics API cannot observe RouterOS membership, hardware offload, VLAN leakage or the PS5. A down or changed Docker link is a container event.
 
 Keep the default loopback publication and use the [management tunnel](DEPLOYMENT.md#application-deployment-on-ubuntu-or-debian). MANAGEMENT_HOST controls HTTP Host validation only. Changing it does not publish a LAN address, create a tunnel or choose the network interface. No application setting assigns 10.77.0.1/24 or configures the Pi, gateway, RouterOS or VLAN 8. A future service needing Layer 2 access requires a [separate network design](NETWORK_ARCHITECTURE.md).
 
-## Read-only integration contract
+## Local self-test
 
-app/integration.py defines Monitor. The manager passes validated firmware, interface and an event callback to configure. status returns a JSON-compatible snapshot of mode, process, pid, started (Unix seconds), state, firmware and interface. The mock observes the manager process only. Its uptime does not imply console readiness. Keep implementations fast and read-only. Avoid logging credentials, file content or personal data. There is no plugin loader, shell hook, device API or file-delivery callback.
+The process card reports FastAPI PID, state, uptime and resident memory. No console is connected. POST /api/jobs/self-test with an empty JSON object starts one local test. GET /api/jobs returns the latest job or idle. GET /api/jobs/{id} retrieves a retained result. POST /api/jobs/{id}/cancel with an empty JSON object requests cooperative cancellation. All writes use the existing session and CSRF checks.
+
+The worker checks SQLite, settings, file hashes and ELF structure, then samples event loop lag. During the test settings and archive mutations return 409. Exit status is null while active, 0 on success, 1 on failure and 130 on cancellation. SQLite retains 100 jobs with 32 output lines each. Shutdown cancels active work. A job interrupted by an unexpected restart is marked failed.
 
 GET /health checks SQLite availability without authentication. GET /api/state returns authenticated status, interfaces, configuration, archive metadata, CSRF token, upstream observations and the latest 50 events. The visible dashboard refreshes every three seconds. Up to 500 events persist in SQLite with time, level and message fields. The same events are emitted through the server logger.
 
