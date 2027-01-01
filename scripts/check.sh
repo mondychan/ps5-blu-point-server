@@ -45,7 +45,7 @@ start() {
 start seed
 start verify
 compose down -v
-for base in fc9892a184ba384b314b297f38d7a31df928681c 6ff878962bc2ec568d29d67f5a25800e5f15a23e; do
+for base in fc9892a184ba384b314b297f38d7a31df928681c 6ff878962bc2ec568d29d67f5a25800e5f15a23e e2fa744476eab34cc4412b7cbda9298243171287; do
   git archive "$base" | tar -x -C "$work"
   docker build -t blu-baseline "$work"
   MANAGER_IMAGE=blu-baseline start seed

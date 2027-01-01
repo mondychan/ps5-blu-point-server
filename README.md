@@ -2,6 +2,8 @@
 
 Self-hosted FastAPI console for one administrator. It shows manager uptime, firmware notes, container interfaces, pinned upstream metadata and recent activity. Settings and a private file archive persist in a Docker volume.
 
+Open **Projects** to upload a Python ZIP, inspect files and run a script offline with live output. See [project packaging](PROJECTS.md), [execution and history](EXECUTION.md) and [isolation limits](SECURITY.md#offline-execution).
+
 The local self-test checks the database, settings, file integrity and event loop. Selected files can be exported as a verified ZIP. There is no console communication, payload execution, exploit code or bundled third-party ELF. The manager checks public GitHub metadata without checking out upstream code.
 
 [Desktop screenshot](docs/desktop.png) · [Mobile screenshot](docs/mobile.png) · [Release notes](CHANGELOG.md)
@@ -39,7 +41,7 @@ Retrieve the generated administrator password once with `docker compose exec man
 
 ## Local development
 
-Use Python 3.11 and an isolated directory. The local server has the same initial password flow under ./data.
+Use an unprivileged Linux account with Landlock ABI 3+, libseccomp2, Python 3.11 and an isolated directory. The local server has the same initial password flow under ./data.
 
 ```bash
 python3 -m venv .venv
@@ -58,7 +60,7 @@ From a full checkout, run the following. For an existing deployment, take a cold
 
 ```bash
 test -f .env || cp .env.example .env
-export MANAGER_IMAGE=blu-point-local:0.4.0
+export MANAGER_IMAGE=blu-point-local:0.5.0
 docker compose build manager
 docker compose up -d --no-build --pull never --wait
 curl -fsS http://127.0.0.1:8787/health

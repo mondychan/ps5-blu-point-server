@@ -1,8 +1,10 @@
 """Run inside an isolated CI network from the test Supervisor address."""
 
 import hashlib
+import io
 import sys
 import time
+import zipfile
 
 import httpx
 
@@ -46,6 +48,51 @@ with httpx.Client(
             time.sleep(0.1)
         else:
             raise RuntimeError("Self-test did not complete")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as z:
+            z.writestr(
+                "nested/main.py",
+                "import os;assert os.getuid()==10001;print('isolated')",
+            )
+        zpath = "nested/main.py"
+        uid = (
+            client.post(
+                "/api/projects/upload?name=test.zip", content=iter([buf.getvalue()])
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        run = (
+            client.post(f"/api/projects/{uid}/run", json={"script": "nested/main.py"})
+            .raise_for_status()
+            .json()
+        )
+        for _ in range(80):
+            result = client.get("/api/runs/" + run["id"]).raise_for_status().json()
+            if result["finished"]:
+                break
+            time.sleep(0.1)
+        assert result["state"] == "completed", result
+        with zipfile.ZipFile(buf := io.BytesIO(), "w") as z:
+            z.writestr(zpath, "import time;print('running');time.sleep(45)")
+        uid = (
+            client.post(
+                "/api/projects/upload?name=interrupt.zip", content=buf.getvalue()
+            )
+            .raise_for_status()
+            .json()["id"]
+        )
+        task = (
+            client.post(f"/api/projects/{uid}/run", json={"script": zpath})
+            .raise_for_status()
+            .json()
+        )
+        for _ in range(80):
+            if client.get("/api/runs/" + task["id"]).json()["stdout"] == "running\n":
+                break
+            time.sleep(0.1)
+        else:
+            raise RuntimeError("No live output before restart")
         print(job["id"])
     else:
         assert (
@@ -55,6 +102,13 @@ with httpx.Client(
             state["config"]["firmware"] == "9.00"
             and not state["config"]["check_updates"]
         )
+        library = client.get("/api/projects").raise_for_status().json()
+        assert len(library) == 2 and all(p["valid"] for p in library)
+        project = library[1]
+        assert project["valid"] and project["name"] == "test.zip"
+        interrupted, run = client.get("/api/runs").raise_for_status().json()
+        assert interrupted["state"] == "interrupted" and interrupted["finished"]
+        assert client.get("/api/runs/" + run["id"]).json()["stdout"] == "isolated\n"
         record = client.get("/api/backup").raise_for_status().json()["files"][0]
         assert record["name"] == "test.elf"
         result = client.post(

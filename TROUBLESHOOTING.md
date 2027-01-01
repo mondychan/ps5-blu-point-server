@@ -43,3 +43,12 @@ Rotate immediately and verify that the prior account no longer works.
 - **Interface properties changed** — confirm the Docker bridge addresses and active selection. Save settings to accept the current snapshot.
 - **Unsupported newer database** — start the matching newer image or restore a cold copy for the intended release. Never edit SQLite user_version manually.
 - **Smoke test port conflict** — use an isolated runner with loopback port 8787 free. Leave the live service untouched.
+
+## Python projects
+
+- **Rejected ZIP** — check for a lowercase .py file, duplicate names, links, absolute paths or an excessive expansion ratio. Check both per-upload and total library limits.
+- **Integrity failed** — preserve a cold copy, then re-upload the trusted original or restore a verified backup.
+- **Install failed** — check exact pins and bundled pure-Python wheels in [Projects](PROJECTS.md). Include transitive dependencies. Installation is offline.
+- **Isolation unavailable** — check stderr, kernel Landlock ABI, libseccomp and /dev/shm. Exit 125 with this message means the bootstrap refused to start project code. Keep container protections enabled.
+- **Permission denied** — source is read-only. Use scratch files. Network, subprocesses and threads are unavailable.
+- **Busy or interrupted** — finish or cancel the current job. After a restart, check retained output before manually starting a fresh run.

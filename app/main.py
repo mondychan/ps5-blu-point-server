@@ -4,9 +4,12 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import secrets
 import sqlite3
 import stat
+import sys
+import tarfile
 import tempfile
 import time
 from collections import deque
@@ -24,13 +27,24 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+# Windows lacks some POSIX open flags; provide no-op fallbacks so the
+# same code runs on both platforms.  On Linux these are real values.
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
+
 from .archive import CAPACITY, MAX_FILE, Record, inspect_file, metadata
 from .diagnostics import interfaces, snapshot
+from .exploit import ExploitSpec, ExploitSupervisor
 from .ingress import LIMITS, BodyLimit, identity
 from .integration import application_status
 from .jobs import Worker
 from .packages import Selection, build, checked
+from .project_api import router
+from .projects import UPLOAD, Library
+from .runs import OUTPUT, TIMEOUT
 from .upstream import latest
+from .upstream_fetch import ensure as ensure_upstream
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.getenv("DATA_DIR", "/data"))
@@ -55,9 +69,18 @@ class Settings(BaseModel):
     check_updates: bool
 
 
+class ProjectBackup(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    name: str
+    uploaded: float = Field(ge=0, le=253402300799)
+    sha256: str
+    zip: str
+
+
 class Backup(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    version: int = Field(ge=1, le=1)
+    version: int = Field(ge=1, le=2)
+    projects: list[ProjectBackup] | None = Field(None, max_length=32)
     settings: Settings
     files: list[Record] = Field(max_length=128)
     blobs: dict[str, str]
@@ -86,18 +109,21 @@ def remember(key, value):
 
 def atomic_write(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        try:
-            tmp.write(data)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+        tmp.write(data)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        tmp_name = tmp.name
+    # Close the handle before replace so Windows doesn't hold a lock.
+    try:
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 def read_blob(f):
     try:
-        fd = os.open(folder / f.digest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(folder / f.digest, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_size != f.size:
@@ -148,11 +174,9 @@ def records():
     ]
 
 
-def store(s, files, blobs):
-    if worker.active:
-        raise HTTPException(
-            409, "Wait for the local test to finish or cancel it first."
-        )
+def store(s, files, blobs, projects=None, *, restoring=False):
+    if worker.active or (worker.lock.locked() and not restoring):
+        raise HTTPException(409, "Wait for the current operation to finish.")
     if len(files) > 128 or sum(f.size for f in files) > CAPACITY:
         raise HTTPException(413, "Archive capacity exceeded")
     if len({f.name for f in files}) != len(files):
@@ -165,6 +189,10 @@ def store(s, files, blobs):
             "insert into files values (?,?)",
             [(f.name, f.model_dump_json()) for f in files],
         )
+        if projects is not None:
+            db.execute("delete from projects")
+            for p in projects:
+                worker.library.save(p)
         if s:
             old = settings().interface
             if old != s.interface:
@@ -214,19 +242,21 @@ async def poll():
 
 @asynccontextmanager
 async def lifespan(app):
-    global db, folder, worker
+    global db, folder, worker, exploit
     os.umask(0o077)
     folder = DATA / "payloads"
     folder.mkdir(parents=True, exist_ok=True)
     if folder.is_symlink() or (DATA / "manager.sqlite").is_symlink():
         raise RuntimeError("Unsafe data path")
     db = sqlite3.connect(DATA / "manager.sqlite", check_same_thread=False)
-    if db.execute("pragma user_version").fetchone()[0] > 1:
+    if db.execute("pragma user_version").fetchone()[0] > 2:
         raise RuntimeError("Unsupported newer database")
     db.executescript("""
     begin immediate;
     create table if not exists metadata(key text primary key,value text);
-    pragma user_version=1;
+    create table if not exists projects(id text primary key, document text not null);
+    create table if not exists runs(id text primary key, snapshot text not null);
+    pragma user_version=2;
     create table if not exists admin(hash text);
     create table if not exists config(document text);
     create table if not exists files(name text primary key, record text);
@@ -253,13 +283,24 @@ async def lifespan(app):
     apply(settings())
     cleanup(records())
     app.state.export_lock = asyncio.Lock()
-    worker = Worker(db, log, self_test)
+    root = DATA.parent if DATA == Path("/data/manager") else DATA
+    app.state.worker = worker = Worker(
+        db, log, self_test, Library(root / "projects", db)
+    )
+    upstream_root = Path(os.getenv("UPSTREAM_ROOT", str(DATA / "upstream")))
+    upstream_root.mkdir(parents=True, exist_ok=True)
+    try:
+        resolved = await asyncio.to_thread(ensure_upstream, PIN["commit"], upstream_root)
+    except (httpx.HTTPError, OSError, ValueError, tarfile.TarError):
+        resolved = None
+    app.state.exploit = exploit = ExploitSupervisor(db, log, resolved or upstream_root, folder)
     task = asyncio.create_task(poll())
     try:
         yield
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        await exploit.close()
         await worker.close()
         db.close()
 
@@ -281,6 +322,7 @@ async def invalid_request(req, exc):
     )
 
 
+app.include_router(router)
 app.add_middleware(BodyLimit)
 app.mount("/static", StaticFiles(directory=ROOT / "app/static"))
 
@@ -448,8 +490,11 @@ async def state(req: Request):
     return dict(
         csrf=req.state.csrf,
         version=VERSION,
+        python=platform.python_version(),
+        project_limits={"timeout": TIMEOUT, "output": OUTPUT, "upload": UPLOAD},
         process=application_status(),
         worker=worker.job.copy(),
+        exploit=exploit.status,
         config=settings(),
         **await diagnostics(),
         revision=meta("revision", 0),
@@ -503,10 +548,16 @@ async def delete(name: str):
 
 @app.get("/api/backup")
 async def backup():
+    try:
+        projects = worker.library.backup()
+    except (OSError, ValueError):
+        raise HTTPException(409, "Damaged project archive") from None
     files = records()
     blobs = {f.digest: base64.b64encode(read_blob(f)).decode() for f in files}
     return JSONResponse(
-        Backup(version=1, settings=settings(), files=files, blobs=blobs).model_dump(),
+        Backup(
+            version=2, projects=projects, settings=settings(), files=files, blobs=blobs
+        ).model_dump(),
         headers={"Content-Disposition": 'attachment; filename="blu-point.json"'},
     )
 
@@ -529,7 +580,24 @@ async def restore(req: Request):
                 raise ValueError
     except (ValueError, ValidationError):
         raise HTTPException(400, "Invalid backup or checksum")
-    store(b.settings, b.files, blobs)
+    if (b.version == 2) != (b.projects is not None):
+        raise HTTPException(400, "Invalid backup format")
+    if worker.busy:
+        raise HTTPException(409, "Worker busy")
+    async with worker.lock:
+        lib = worker.library
+        try:
+            staged = (
+                await asyncio.to_thread(lib.prepare_restore, b.projects)
+                if b.projects is not None
+                else None
+            )
+            check_revision(req)
+            store(b.settings, b.files, blobs, staged, restoring=True)
+        except ValueError:
+            raise HTTPException(400, "Invalid project backup") from None
+        finally:
+            lib.clean()
     log("Backup restored")
     return True
 
@@ -624,3 +692,41 @@ async def export_files(selection: Selection):
             "X-Package-SHA256": digest,
         },
     )
+
+
+# ── Exploit endpoints ──────────────────────────────────────────────
+
+
+@app.post("/api/exploit/forever", status_code=202)
+async def exploit_forever(body: ExploitSpec):
+    return await exploit.start(body, mode="forever")
+
+
+@app.post("/api/exploit/single", status_code=202)
+async def exploit_single(body: ExploitSpec):
+    return await exploit.start(body, mode="single")
+
+
+@app.post("/api/exploit/stop")
+async def exploit_stop(body: EmptyRequest):
+    return await exploit.stop()
+
+
+@app.get("/api/exploit/output")
+async def exploit_output():
+    if not exploit.current:
+        raise HTTPException(404, "No exploit run yet")
+    return {
+        "stdout": exploit.current.get("stdout", ""),
+        "stderr": exploit.current.get("stderr", ""),
+        "stdout_truncated": exploit.current.get("stdout_truncated", False),
+        "stderr_truncated": exploit.current.get("stderr_truncated", False),
+    }
+
+
+@app.get("/api/exploit/history")
+async def exploit_history():
+    return [
+        {k: v for k, v in e.items() if k not in ("stdout", "stderr", "spec")}
+        for e in exploit.history
+    ]
