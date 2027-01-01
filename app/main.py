@@ -8,6 +8,7 @@ import platform
 import secrets
 import sqlite3
 import stat
+import tarfile
 import tempfile
 import time
 from collections import deque
@@ -27,6 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .archive import CAPACITY, MAX_FILE, Record, inspect_file, metadata
 from .diagnostics import interfaces, snapshot
+from .exploit import ExploitSpec, ExploitSupervisor
 from .ingress import LIMITS, BodyLimit, identity
 from .integration import application_status
 from .jobs import Worker
@@ -35,6 +37,7 @@ from .project_api import router
 from .projects import UPLOAD, Library
 from .runs import OUTPUT, TIMEOUT
 from .upstream import latest
+from .upstream_fetch import ensure as ensure_upstream
 
 ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.getenv("DATA_DIR", "/data"))
@@ -229,7 +232,7 @@ async def poll():
 
 @asynccontextmanager
 async def lifespan(app):
-    global db, folder, worker
+    global db, folder, worker, exploit
     os.umask(0o077)
     folder = DATA / "payloads"
     folder.mkdir(parents=True, exist_ok=True)
@@ -274,12 +277,20 @@ async def lifespan(app):
     app.state.worker = worker = Worker(
         db, log, self_test, Library(root / "projects", db)
     )
+    upstream_root = Path(os.getenv("UPSTREAM_ROOT", str(DATA / "upstream")))
+    upstream_root.mkdir(parents=True, exist_ok=True)
+    try:
+        resolved = await asyncio.to_thread(ensure_upstream, PIN["commit"], upstream_root)
+    except (httpx.HTTPError, OSError, ValueError, tarfile.TarError):
+        resolved = None
+    app.state.exploit = exploit = ExploitSupervisor(db, log, resolved or upstream_root, folder)
     task = asyncio.create_task(poll())
     try:
         yield
     finally:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
+        await exploit.close()
         await worker.close()
         db.close()
 
@@ -473,6 +484,7 @@ async def state(req: Request):
         project_limits={"timeout": TIMEOUT, "output": OUTPUT, "upload": UPLOAD},
         process=application_status(),
         worker=worker.job.copy(),
+        exploit=exploit.status,
         config=settings(),
         **await diagnostics(),
         revision=meta("revision", 0),
@@ -670,3 +682,41 @@ async def export_files(selection: Selection):
             "X-Package-SHA256": digest,
         },
     )
+
+
+# ── Exploit endpoints ──────────────────────────────────────────────
+
+
+@app.post("/api/exploit/forever", status_code=202)
+async def exploit_forever(body: ExploitSpec):
+    return await exploit.start(body, mode="forever")
+
+
+@app.post("/api/exploit/single", status_code=202)
+async def exploit_single(body: ExploitSpec):
+    return await exploit.start(body, mode="single")
+
+
+@app.post("/api/exploit/stop")
+async def exploit_stop(body: EmptyRequest):
+    return await exploit.stop()
+
+
+@app.get("/api/exploit/output")
+async def exploit_output():
+    if not exploit.current:
+        raise HTTPException(404, "No exploit run yet")
+    return {
+        "stdout": exploit.current.get("stdout", ""),
+        "stderr": exploit.current.get("stderr", ""),
+        "stdout_truncated": exploit.current.get("stdout_truncated", False),
+        "stderr_truncated": exploit.current.get("stderr_truncated", False),
+    }
+
+
+@app.get("/api/exploit/history")
+async def exploit_history():
+    return [
+        {k: v for k, v in e.items() if k not in ("stdout", "stderr", "spec")}
+        for e in exploit.history
+    ]
