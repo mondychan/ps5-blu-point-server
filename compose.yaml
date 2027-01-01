@@ -22,7 +22,7 @@ services:
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=16m
     cap_drop: [ALL]
-    cap_add: [NET_RAW, SETUID, SETGID, DAC_OVERRIDE]
+    cap_add: [NET_RAW, SETUID, SETGID, DAC_OVERRIDE, CHOWN]
     security_opt: [no-new-privileges:true]
     pids_limit: 64
     mem_limit: 768m
