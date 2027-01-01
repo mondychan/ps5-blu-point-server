@@ -22,7 +22,7 @@ docker run --rm --network none -v "$volume:/data" blu-candidate sh -ec '
 start_app() {
   docker run --name "$container" -d --network "$network" --network-alias manager --ip 172.30.32.10 \
     --init --security-opt no-new-privileges --read-only --tmpfs /tmp \
-    --cap-drop NET_RAW --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE \
+    --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE \
     -e DEPLOYMENT_MODE=ingress -v "$1:/data" blu-candidate
 }
 healthy() {
