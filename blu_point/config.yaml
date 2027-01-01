@@ -1,6 +1,6 @@
 name: Blu-Point Server
 slug: blu_point
-version: "0.6.0"
+version: "0.6.1"
 description: PS5 Blu-Point exploit manager with upstream integration, payload archive and offline project runner
 url: https://github.com/mondychan/ps5-blu-point-server
 image: ghcr.io/mondychan/ps5-blu-point-server
