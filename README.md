@@ -6,6 +6,12 @@ The integration is a mock. There is no console communication, payload execution,
 
 [Desktop screenshot](docs/desktop.png) · [Mobile screenshot](docs/mobile.png) · [Release notes](CHANGELOG.md)
 
+## Site deployment
+
+Read the [network diagram and decision checklist](NETWORK_ARCHITECTURE.md) before changing any network setting. Management uses the existing 192.168.82.0/24 LAN and a tunnel to the actual Docker host. The manager publishes only on host loopback. A VLAN is unnecessary for the dashboard.
+
+The Raspberry Pi 5 runs HAOS with one Ethernet port, end0. The proposed VLAN 50 is a separate isolation project. Its host interface would remain outside this manager's Docker bridge. See [HAOS constraints and inspection](DEPLOYMENT.md#home-assistant-os-on-the-pi). The Compose commands below apply to a managed Linux Docker server, outside HAOS.
+
 ## Start
 
 After a maintainer publishes the image listed in `.env.example`, run these commands on a Linux amd64 host with Docker Engine 28+ and Compose v2.
@@ -27,6 +33,7 @@ Retrieve the generated administrator password once with `docker compose exec man
 - [Deployment and recovery](DEPLOYMENT.md)
 - [Settings and mock contract](CONFIGURATION.md)
 - [File archive and backup format](PAYLOADS.md)
+- [Topology and open decisions](NETWORK_ARCHITECTURE.md)
 - [Manual MikroTik VLAN planning](MIKROTIK_VLAN.md)
 - [Review, publication and rollback](UPDATES.md)
 - [Security model](SECURITY.md)
