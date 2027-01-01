@@ -45,12 +45,14 @@ def test_metadata():
     assert cfg["environment"] == {"DEPLOYMENT_MODE": "ingress"}
     assert cfg["boot"] == "auto" and cfg["startup"] == "application"
     assert cfg["backup"] == "cold"
+    # Host networking and NET_RAW are required for the exploit subprocess.
+    assert cfg.get("host_network") is True
+    assert cfg.get("privileged") == ["NET_RAW"]
+    # Reject everything else that would grant excessive host access.
     assert not set(cfg) & {
-        "host_network",
         "ports",
         "docker_api",
         "full_access",
-        "privileged",
         "devices",
         "map",
         "backup_exclude",

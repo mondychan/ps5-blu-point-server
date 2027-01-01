@@ -4,8 +4,24 @@
 
 1. Use Home Assistant OS with Core 2026.12.0 or newer and current Supervisor. The Pi 5 uses aarch64. The app also supports amd64. Wait for the public GHCR image matching the version in [blu_point/config.yaml](blu_point/config.yaml). A candidate commit alone cannot be installed.
 2. As an administrator, open **Settings → Apps → App store → ⋮ → Repositories**. Add `https://github.com/mondychan/ps5-blu-point-server`. Refresh the store.
-3. Choose **Blu-Point Server → Install**. Keep Protection mode and Start on boot enabled. Select **Start**, enable **Show in sidebar** and choose **Open Web UI**. No port mapping or host network change is needed. If the store reports a missing manifest, check that the matching GHCR version is public.
+3. Choose **Blu-Point Server → Install**. Keep Protection mode and Start on boot enabled. Select **Start**, enable **Show in sidebar** and choose **Open Web UI**. If the store reports a missing manifest, check that the matching GHCR version is public.
 4. Run **Local self-test**. If Ingress denies access, reopen the app from an administrator session, verify Supervisor is current and check that any outer proxy preserves the public host and scheme. Do not browse directly to port 8787.
+
+### Host networking and capabilities
+
+The addon uses `host_network: true` so the exploit subprocess can open raw IPv6 sockets on the host's VLAN interface. This requires `NET_RAW` capability, declared in the addon config. The container starts as root, prepares `/data` ownership, then drops to UID 10001 via `setpriv` while preserving `NET_RAW` in the ambient set.
+
+With host networking, port 8787 is reachable on all HAOS interfaces. Ingress provides authenticated access through the HA proxy. For direct access (troubleshooting), restrict TCP 8787 via firewall or use an SSH tunnel.
+
+### Exploit setup
+
+1. Open the **Exploit** tab in the WebUI.
+2. Set the firmware version (e.g. `13.00`) and the network interface (e.g. `end0` or a VLAN sub-interface).
+3. Upload ELF payloads via the **Payloads** tab. They are stored with SHA-256 deduplication.
+4. Select payloads, configure RA settings and peer MAC, then click **Start Forever** or **Start Single**.
+5. Monitor stdout/stderr in the live output panel. History persists across restarts.
+
+The upstream source is fetched from [ps5-blu-point](https://github.com/Gl0ttis/ps5-blu-point) at the pinned commit in `upstream.json`. The manager checks for updates hourly but does not auto-upgrade the pin.
 
 ### Backup and recovery
 
@@ -17,7 +33,25 @@ Supervisor mounts private storage at `/data`. The launcher prepares `/data/manag
 
 For existing deployments, keep the same project and volume. Retain custom seed values in manager-defaults.yaml. The existing database takes precedence. Set MANAGER_IMAGE in .env to the approved version or digest before pulling and recreating.
 
-Use a supported amd64 or arm64 release, current Docker Engine (28 or newer for loopback publishing fixes), the Compose plugin and Git. Docker access grants host-level privileges. Keep it restricted to trusted operators. Verify `docker version` and `docker compose version`. Reserve TCP 8787 on host loopback and space for the image, logs and backups.
+Use a supported amd64 or arm64 release, current Docker Engine (28 or newer), the Compose plugin and Git. Docker access grants host-level privileges. Keep it restricted to trusted operators. Verify `docker version` and `docker compose version`. Reserve space for the image, logs and backups.
+
+### Network setup
+
+The Compose file uses `network_mode: host` so the exploit can bind raw IPv6 sockets on the host's network interfaces. The manager listens on `0.0.0.0:8787`. Restrict access via firewall:
+
+```bash
+# Allow management only from loopback and a trusted management IP
+ufw allow from 127.0.0.1 to any port 8787
+ufw allow from 192.168.1.50 to any port 8787  # your management host
+```
+
+Or use an SSH tunnel:
+
+```bash
+ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 admin@docker-host
+```
+
+### First start
 
 Follow [Start](README.md#start). The sample assumes the mondychan GHCR namespace. For a fork set MANAGER_IMAGE to your own lowercase package path and approved version or digest. For a private package sign in via `docker login ghcr.io` using a package reader with read:packages rights. Keep registry credentials outside .env.
 
@@ -28,17 +62,15 @@ curl -fsS http://127.0.0.1:8787/health
 docker compose exec manager cat /data/initial-password
 ```
 
-Expect a healthy manager and JSON status ok. On your workstation, run the following with your SSH account and server address. Keep this session open while using the UI.
+Expect a healthy manager and JSON status ok. Visit http://127.0.0.1:8787 and rotate the password immediately.
 
-```bash
-ssh -N -L 127.0.0.1:8787:127.0.0.1:8787 admin@docker-host
-```
+### VLAN interface for the exploit
 
-Visit http://127.0.0.1:8787 and rotate the password immediately. Verify that an unrelated LAN or console client cannot reach TCP 8787. Never publish this port on all interfaces or forward it through the router. Keep the Compose network dedicated to the manager.
+The exploit needs a network interface that can see PS5 traffic on the console VLAN. On MikroTik RouterOS v7, create a VLAN bridge port and assign it to the host. See [MIKROTIK_VLAN.md](MIKROTIK_VLAN.md) for the full configuration. The interface name is set in the exploit control panel (e.g. `vmbr0.42` or `eth0.42`).
 
 ## Persistent data
 
-The named manager-data volume contains manager.sqlite, the first-login password until rotation, and payloads/. UID and GID 10001 need exclusive write access. Keep the container root filesystem read-only. Do not scale replicas or share the database across hosts. Compose down preserves data unless you specify -v.
+The named manager-data volume contains manager.sqlite, the first-login password until rotation, payloads/, upstream/ cache and exploit run history. UID and GID 10001 need exclusive write access. Keep the container root filesystem read-only. Do not scale replicas or share the database across hosts. Compose down preserves data unless you specify -v.
 
 Before upgrades, download a backup and test restore on an isolated installation. For a full cold copy including credentials, stop the service and use the following from the repository root.
 
@@ -61,7 +93,7 @@ Use the same project name for subsequent commands. Confirm health, credentials, 
 
 ## Reproduce candidate validation
 
-Use a clean Linux amd64 or arm64 test machine with port 8787 free. Use a full clone containing fc9892a and 6ff8789. Do not run the smoke test on an active management host. It uses a separate Compose project with disposable volumes, local candidate and baseline images, and the checkout's manager-defaults.yaml. Never enable shell tracing when running the test.
+Use a clean Linux amd64 or arm64 test machine with port 8787 free. Do not run the smoke test on an active management host. It uses a separate Compose project with disposable volumes, local candidate and baseline images, and the checkout's manager-defaults.yaml. Never enable shell tracing when running the test.
 
 ```bash
 python3 -m venv .venv
@@ -90,6 +122,6 @@ Remove the temporary directory after inspecting the result. It contains a tempor
 
 ## Upgrading from 0.4.0
 
-Take a cold backup before upgrading. Keep the existing volume. Startup migrates SQLite to schema 2. For rollback, restore the pre-upgrade cold backup with the previous image. A branch build becomes available through Home Assistant only after a reviewed release and matching public image.
+Take a cold backup before upgrading. Keep the existing volume. Startup migrates SQLite to schema 2 (adds `exploit_runs` table). For rollback, restore the pre-upgrade cold backup with the previous image. A branch build becomes available through Home Assistant only after a reviewed release and matching public image.
 
 Use a Linux kernel with Landlock ABI 3 or newer enabled, container support for Landlock and seccomp, and writable private /dev/shm. The image includes libseccomp. After upgrading, open Projects and run a small ZIP containing a Python file with `print("ready")`. Confirm exit 0, restart and reopen the result. If isolation fails, leave protection mode enabled. See [troubleshooting](TROUBLESHOOTING.md).
