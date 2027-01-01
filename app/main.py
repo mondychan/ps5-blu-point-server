@@ -8,6 +8,7 @@ import platform
 import secrets
 import sqlite3
 import stat
+import sys
 import tarfile
 import tempfile
 import time
@@ -25,6 +26,12 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+# Windows lacks some POSIX open flags; provide no-op fallbacks so the
+# same code runs on both platforms.  On Linux these are real values.
+_O_NOFOLLOW = getattr(os, "O_NOFOLLOW", 0)
+_O_DIRECTORY = getattr(os, "O_DIRECTORY", 0)
+_O_NONBLOCK = getattr(os, "O_NONBLOCK", 0)
 
 from .archive import CAPACITY, MAX_FILE, Record, inspect_file, metadata
 from .diagnostics import interfaces, snapshot
@@ -102,18 +109,21 @@ def remember(key, value):
 
 def atomic_write(path, data):
     with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        try:
-            tmp.write(data)
-            tmp.flush()
-            os.fsync(tmp.fileno())
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+        tmp.write(data)
+        tmp.flush()
+        os.fsync(tmp.fileno())
+        tmp_name = tmp.name
+    # Close the handle before replace so Windows doesn't hold a lock.
+    try:
+        os.replace(tmp_name, path)
+    except BaseException:
+        Path(tmp_name).unlink(missing_ok=True)
+        raise
 
 
 def read_blob(f):
     try:
-        fd = os.open(folder / f.digest, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(folder / f.digest, os.O_RDONLY | _O_NOFOLLOW | _O_NONBLOCK)
         with os.fdopen(fd, "rb") as stream:
             info = os.fstat(fd)
             if not stat.S_ISREG(info.st_mode) or info.st_size != f.size:
