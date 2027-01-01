@@ -4,7 +4,6 @@ services:
     image: ${MANAGER_IMAGE:-ghcr.io/mondychan/ps5-blu-point-server:0.6.0}
     build: .
     restart: unless-stopped
-    user: "10001:10001"
     network_mode: host
     environment:
       DEPLOYMENT_MODE: standalone
