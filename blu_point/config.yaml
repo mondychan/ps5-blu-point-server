@@ -1,6 +1,6 @@
 name: Blu-Point Server
 slug: blu_point
-version: "0.6.4"
+version: "0.6.5"
 description: Private dashboard for diagnostics, file archives and offline Python projects
 url: https://github.com/mondychan/ps5-blu-point-server
 image: ghcr.io/mondychan/ps5-blu-point-server
