@@ -280,7 +280,7 @@ function renderJob(job) {
 $('start').onclick = () => run('jobs/self-test', {})
 $('cancel').onclick = () => activeJob && run('jobs/' + activeJob + '/cancel', {})
 
-// ── Exploit control panel ──────────────────────────────────────────
+# ── Exploit control panel ──────────────────────────────────────────
 let exploitPolling = null
 
 function exploitActive() {
@@ -305,9 +305,9 @@ function renderExploit(s) {
   else if (s.config.interface) $('exploitIface').value = s.config.interface
   // Pre-fill firmware from settings if empty
   if (!$('exploitFw').value && s.config.firmware) $('exploitFw').value = s.config.firmware
-  // Payload checkboxes
+  // Payload checkboxes — use digest as value, display name
   const payloads = s.files.filter((f) => f.status === 'present')
-  const checkedNames = new Set(
+  const checkedDigests = new Set(
     [...$('exploitPayloads').querySelectorAll('input:checked')].map((i) => i.value),
   )
   $('exploitPayloads').replaceChildren(
@@ -315,8 +315,8 @@ function renderExploit(s) {
       const label = node('label', '')
       const box = node('input', '')
       box.type = 'checkbox'
-      box.value = f.name
-      box.checked = checkedNames.has(f.name)
+      box.value = f.digest
+      box.checked = checkedDigests.has(f.digest)
       label.append(box, node('span', f.name + ' (' + (f.size / 1024).toFixed(0) + ' KiB)'))
       return label
     }),
