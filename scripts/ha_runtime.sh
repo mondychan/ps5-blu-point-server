@@ -29,6 +29,7 @@ healthy() {
     if [[ $(docker inspect --format '{{.State.Health.Status}}' "$container") == healthy ]]; then
       docker exec "$container" sh -ec '
         test -s /data/manager/manager.sqlite
+        test "$(stat -c %u /data/projects)" = 10001
         test ! -f /data/manager/initial-password
         test "$(stat -c %u /data/options.json)" = 0
         test "$(stat -c %u /data/manager/manager.sqlite)" = 10001'
@@ -50,7 +51,8 @@ healthy
 probe 172.30.32.3 untrusted
 python -c 'from tests.test_app import ELF; import sys; sys.stdout.buffer.write(ELF)' > "$RUNNER_TEMP/fixture.elf"
 job=$(probe 172.30.32.2 seed < "$RUNNER_TEMP/fixture.elf")
-docker restart "$container"
+docker kill "$container"
+docker start "$container"
 healthy
 probe 172.30.32.2 restart "$job"
 docker stop "$container"

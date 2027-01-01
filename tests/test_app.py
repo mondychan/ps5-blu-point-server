@@ -198,7 +198,7 @@ def test_migrate(tmp_path, monkeypatch):
     old.close()
     with TestClient(main.app, base_url=HOST, headers=HEADERS) as c:
         auth(c)
-        assert main.db.execute("pragma user_version").fetchone()[0] == 1
+        assert main.db.execute("pragma user_version").fetchone()[0] == 2
         assert c.get("/api/state").json()["config"]["firmware"] == "1.00"
 
 

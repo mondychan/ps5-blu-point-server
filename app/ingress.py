@@ -7,6 +7,7 @@ import secrets
 from fastapi import HTTPException
 
 from .archive import MAX_FILE
+from .projects import UPLOAD
 
 SUPERVISOR = "172.30.32.2"
 PREFIX = re.compile(r"/api/hassio_ingress/[A-Za-z0-9_-]{1,256}/?")
@@ -14,7 +15,8 @@ AUTHORITY = re.compile(r"(?:[a-zA-Z0-9.-]+|\[[0-9A-Fa-f:]+\])(?::[0-9]{1,5})?")
 KEY = secrets.token_bytes(32)
 LIMITS = {
     "/api/archive/export": 32768,
-    "/api/restore": 48 * 1024 * 1024,
+    "/api/projects/upload": UPLOAD,
+    "/api/restore": 72 * 1024 * 1024,
     "/api/upload": MAX_FILE,
 }
 

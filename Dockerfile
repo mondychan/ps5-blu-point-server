@@ -4,6 +4,7 @@ LABEL org.opencontainers.image.source="https://github.com/mondychan/ps5-blu-poin
       io.hass.name="Blu-Point Server" io.hass.type="addon"
 WORKDIR /srv
 COPY requirements.txt .
+RUN apt-get update && apt-get install -y --no-install-recommends libseccomp2 && rm -rf /var/lib/apt/lists/*
 RUN python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements.txt \
  && install -d -o 10001 -g 10001 -m 0700 /data
 COPY VERSION upstream.json manager-defaults.yaml ./
