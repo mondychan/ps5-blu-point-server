@@ -32,7 +32,7 @@ healthy() {
         test ! -f /data/manager/initial-password
         test "$(stat -c %u /data/options.json)" = 0
         test "$(stat -c %u /data/manager/manager.sqlite)" = 10001'
-      docker top "$container" -eo uid,args | grep -E '^ *10001 .*uvicorn'
+      docker top "$container" -eo uid,pid,args | grep -E '^ *10001 .*uvicorn'
       return
     fi
     sleep 1
