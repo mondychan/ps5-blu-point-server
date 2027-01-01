@@ -8,6 +8,7 @@ from pathlib import Path
 import httpx
 
 from tests.test_app import ELF
+from tests.test_projects import add, start, wait
 
 mode, url = sys.argv[1:]
 with httpx.Client(
@@ -58,6 +59,23 @@ with httpx.Client(
             hashlib.sha256(package.content).hexdigest()
             == package.headers["x-package-sha256"]
         )
+        project = add(
+            client,
+            """import os,sys,time,socket
+assert os.getuid()==10001
+for operation in [lambda:open('/data/manager.sqlite'),socket.socket,os.fork]:
+    try: operation()
+    except PermissionError: continue
+    raise AssertionError('confinement failed')
+print('ready')
+if len(sys.argv)>1: time.sleep(15)
+""",
+        )
+        result = wait(client, start(client, project))
+        assert result["state"] == "completed" and result["stdout"] == "ready\n", result
+        url = start(client, project, args=["pause"])
+        assert wait(client, url, True)["state"] == "running"
+        assert client.post(url + "/cancel", json={}).json()["state"] == "cancelled"
         print("Container self-test and ZIP digest passed")
     client.post("/api/logout", json={}).raise_for_status()
     assert client.get("/api/state").status_code == 401

@@ -7,12 +7,17 @@ from uuid import uuid4
 
 from fastapi import HTTPException
 
+from .runs import Runs
+
 ACTIVE = {"starting", "running"}
 MAX_LINES = 32
 
 
 class Worker:
-    def __init__(self, db, log, checks):
+    def __init__(self, db, log, checks, library):
+        self.library = library
+        self.runs = Runs(db, log, library)
+        self.lock = asyncio.Lock()
         self.db, self.log, self.checks = db, log, checks
         self.task = None
         self.stop = asyncio.Event()
@@ -38,6 +43,10 @@ class Worker:
         )
         if self.active:
             self.finish("failed", 1, "Manager stopped before the test finished")
+
+    @property
+    def busy(self):
+        return self.active or self.runs.active or self.lock.locked()
 
     @property
     def active(self):
@@ -70,8 +79,8 @@ class Worker:
             )
 
     def start(self):
-        if self.active:
-            raise HTTPException(409, "A local test is already active")
+        if self.busy:
+            raise HTTPException(409, "Worker busy")
         self.stop = asyncio.Event()
         self.job = {
             "id": uuid4().hex,
@@ -102,6 +111,7 @@ class Worker:
         return self.get(job_id)
 
     async def close(self):
+        await self.runs.close()
         if self.task:
             self.stop.set()
             await self.task

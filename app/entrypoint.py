@@ -8,7 +8,7 @@ UID = 10001
 PRIVATE = Path("/data/manager")
 
 
-def prepare(path):
+def prepare(path, nested=False):
     path.mkdir(mode=0o700, exist_ok=True)
     # Supervisor restores files by copying them as root. Reject links and
     # special files before fixing ownership, including links to options.json.
@@ -17,7 +17,7 @@ def prepare(path):
         for root, dirs, files, dir_fd in os.fwalk(
             ".", dir_fd=fd, follow_symlinks=False
         ):
-            if root != "." and dirs or set(dirs) - {"payloads"}:
+            if not nested and ((root != "." and dirs) or set(dirs) - {"payloads"}):
                 raise RuntimeError("Unexpected manager directory")
             for name in dirs + files:
                 info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
@@ -40,6 +40,7 @@ if __name__ == "__main__":
     if os.getuid() == 0:
         if ingress:
             prepare(PRIVATE)
+            prepare(PRIVATE.parent / "projects", nested=True)
         os.setgroups([])
         os.setgid(UID)
         os.setuid(UID)

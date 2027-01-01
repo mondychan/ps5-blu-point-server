@@ -4,6 +4,7 @@ import hashlib
 import json
 import logging
 import os
+import platform
 import secrets
 import sqlite3
 import stat
@@ -30,6 +31,9 @@ from .ingress import LIMITS, BodyLimit, identity
 from .integration import application_status
 from .jobs import Worker
 from .packages import Selection, build, checked
+from .project_api import router
+from .projects import UPLOAD, Library
+from .runs import OUTPUT, TIMEOUT
 from .upstream import latest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -55,9 +59,18 @@ class Settings(BaseModel):
     check_updates: bool
 
 
+class ProjectBackup(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    name: str
+    uploaded: float = Field(ge=0, le=253402300799)
+    sha256: str
+    zip: str
+
+
 class Backup(BaseModel):
     model_config = ConfigDict(extra="forbid", strict=True)
-    version: int = Field(ge=1, le=1)
+    version: int = Field(ge=1, le=2)
+    projects: list[ProjectBackup] | None = Field(None, max_length=32)
     settings: Settings
     files: list[Record] = Field(max_length=128)
     blobs: dict[str, str]
@@ -148,8 +161,8 @@ def records():
     ]
 
 
-def store(s, files, blobs):
-    if worker.active:
+def store(s, files, blobs, projects=None):
+    if worker.active or (worker.lock.locked() and projects is None and s is None):
         raise HTTPException(
             409, "Wait for the local test to finish or cancel it first."
         )
@@ -165,6 +178,10 @@ def store(s, files, blobs):
             "insert into files values (?,?)",
             [(f.name, f.model_dump_json()) for f in files],
         )
+        if projects is not None:
+            db.execute("delete from projects")
+            for p in projects:
+                worker.library.save(p)
         if s:
             old = settings().interface
             if old != s.interface:
@@ -221,12 +238,14 @@ async def lifespan(app):
     if folder.is_symlink() or (DATA / "manager.sqlite").is_symlink():
         raise RuntimeError("Unsafe data path")
     db = sqlite3.connect(DATA / "manager.sqlite", check_same_thread=False)
-    if db.execute("pragma user_version").fetchone()[0] > 1:
+    if db.execute("pragma user_version").fetchone()[0] > 2:
         raise RuntimeError("Unsupported newer database")
     db.executescript("""
     begin immediate;
     create table if not exists metadata(key text primary key,value text);
-    pragma user_version=1;
+    create table if not exists projects(id text primary key, document text not null);
+    create table if not exists runs(id text primary key, snapshot text not null);
+    pragma user_version=2;
     create table if not exists admin(hash text);
     create table if not exists config(document text);
     create table if not exists files(name text primary key, record text);
@@ -253,7 +272,10 @@ async def lifespan(app):
     apply(settings())
     cleanup(records())
     app.state.export_lock = asyncio.Lock()
-    worker = Worker(db, log, self_test)
+    root = DATA.parent if DATA == Path("/data/manager") else DATA
+    app.state.worker = worker = Worker(
+        db, log, self_test, Library(root / "projects", db)
+    )
     task = asyncio.create_task(poll())
     try:
         yield
@@ -281,6 +303,7 @@ async def invalid_request(req, exc):
     )
 
 
+app.include_router(router)
 app.add_middleware(BodyLimit)
 app.mount("/static", StaticFiles(directory=ROOT / "app/static"))
 
@@ -448,6 +471,8 @@ async def state(req: Request):
     return dict(
         csrf=req.state.csrf,
         version=VERSION,
+        python=platform.python_version(),
+        project_limits={"timeout": TIMEOUT, "output": OUTPUT, "upload": UPLOAD},
         process=application_status(),
         worker=worker.job.copy(),
         config=settings(),
@@ -503,10 +528,16 @@ async def delete(name: str):
 
 @app.get("/api/backup")
 async def backup():
+    try:
+        projects = worker.library.backup()
+    except (OSError, ValueError):
+        raise HTTPException(409, "Damaged project archive") from None
     files = records()
     blobs = {f.digest: base64.b64encode(read_blob(f)).decode() for f in files}
     return JSONResponse(
-        Backup(version=1, settings=settings(), files=files, blobs=blobs).model_dump(),
+        Backup(
+            version=2, projects=projects, settings=settings(), files=files, blobs=blobs
+        ).model_dump(),
         headers={"Content-Disposition": 'attachment; filename="blu-point.json"'},
     )
 
@@ -529,7 +560,24 @@ async def restore(req: Request):
                 raise ValueError
     except (ValueError, ValidationError):
         raise HTTPException(400, "Invalid backup or checksum")
-    store(b.settings, b.files, blobs)
+    if (b.version == 2) != (b.projects is not None):
+        raise HTTPException(400, "Invalid backup format")
+    if worker.busy:
+        raise HTTPException(409, "Worker busy")
+    async with worker.lock:
+        lib = worker.library
+        try:
+            staged = (
+                await asyncio.to_thread(lib.prepare_restore, b.projects)
+                if b.projects is not None
+                else None
+            )
+            check_revision(req)
+            store(b.settings, b.files, blobs, staged)
+        except ValueError:
+            raise HTTPException(400, "Invalid project backup") from None
+        finally:
+            lib.clean()
     log("Backup restored")
     return True
 
