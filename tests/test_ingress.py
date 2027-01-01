@@ -40,9 +40,9 @@ def test_metadata():
     assert cfg["image"] == "ghcr.io/mondychan/ps5-blu-point-server"
     assert f"{cfg['image']}:{cfg['version']}" in (ROOT / ".env.example").read_text()
     assert set(cfg["arch"]) == {"amd64", "aarch64"}
-    assert cfg["homeassistant"] == "2026.12.0"
+    assert cfg["homeassistant"] == "2026.1.0"
     assert all(cfg[k] is True for k in ("ingress", "ingress_stream", "panel_admin"))
-    assert cfg["environment"] == [{"DEPLOYMENT_MODE": "ingress"}] or cfg["environment"] == ["DEPLOYMENT_MODE=ingress"]
+    assert cfg["environment"] == {"DEPLOYMENT_MODE": "ingress"}
     assert cfg["boot"] == "auto" and cfg["startup"] == "application"
     assert cfg["backup"] == "cold"
     # Host networking and NET_RAW are required for the exploit subprocess.
