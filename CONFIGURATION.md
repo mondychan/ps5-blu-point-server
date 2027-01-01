@@ -12,6 +12,12 @@ config.yaml is a read-only seed used once on database creation. The active valid
 
 The interface list comes from the container network namespace. An eth0 here typically belongs to a Docker bridge. Selection saves a label and never creates, attaches or reconfigures links. Host VLANs stay separate.
 
+## Site defaults
+
+Keep `interface: ""` for the mock. Neither `end0` on the Pi nor a proposed VLAN 50 child is imported into the manager. A restored interface name is only a label until a matching interface exists in this namespace. The diagnostics API cannot observe RouterOS membership, hardware offload, VLAN leakage or the PS5. A down or changed Docker link is a container event.
+
+Keep the default loopback publication and use the [management tunnel](DEPLOYMENT.md#application-deployment-on-ubuntu-or-debian). MANAGEMENT_HOST controls HTTP Host validation only. Changing it does not publish a LAN address, create a tunnel or choose the network interface. No application setting assigns 10.77.0.1/24 or configures the Pi, gateway, RouterOS or VLAN 8. A future service needing Layer 2 access requires a [separate network design](NETWORK_ARCHITECTURE.md).
+
 ## Read-only integration contract
 
 app/integration.py defines Monitor. The manager passes validated firmware, interface and an event callback to configure. status returns a JSON-compatible snapshot of mode, process, pid, started (Unix seconds), state, firmware and interface. The mock observes the manager process only. Its uptime does not imply console readiness. Keep implementations fast and read-only. Avoid logging credentials, file content or personal data. There is no plugin loader, shell hook, device API or file-delivery callback.

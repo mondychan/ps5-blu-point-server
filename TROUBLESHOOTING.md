@@ -9,9 +9,18 @@
 | HTTP 413 | Check file size, Content-Length and proxy request limits. Chunked writes are declined. |
 | HTTP 429 | Wait five minutes after failed logins. Verify the correct installation and keyboard layout. |
 | Settings appear unchanged | YAML seeds only the first boot. Use the dashboard and verify the existing Compose project name. |
-| No VLAN interface | The manager lists its container namespace. Keep the host and management bridge isolated. |
+| No VLAN interface | The manager lists its container namespace. The Pi VLAN child would remain outside this namespace. Leave the selector empty. |
 | Tracker waiting or failed | Check outbound DNS, HTTPS, system clock and GitHub API limits. A disabled check can take an hour to resume. |
 | Restore fails | Use a version 1 JSON export with intact checksums. Cold tar copies require the separate offline procedure. |
+
+## Site checks before making changes
+
+- **192.168.82.120 port 8787 does not respond** — that is the HAOS address. A direct LAN connection is not expected. Check loopback health on the actual Compose host, then establish the [SSH tunnel](DEPLOYMENT.md#application-deployment-on-ubuntu-or-debian) to that same host. An SSH app may terminate in its own container.
+- **No Docker Compose or end0 in a Home Assistant terminal** — check which environment the terminal belongs to. Use the HA CLI for host network information and the documented host console for NetworkManager. Never install a second Docker engine on HAOS.
+- **RB760 loses its DHCP lease or management IPv6** — stop the current stage. Check native management membership and PVID on both CPU ports and the TV uplink pair. Verify untagged ingress is permitted and the DHCP client is still on bridge1.
+- **VLAN 8 clients lose service** — restore their original tagged path and RB5009 bridge CPU membership. Recheck vlan8-hospoda, its prefix advertisements and affected peers. Do not add VLAN 8 to every port.
+- **Management RA, DHCP or unexpected Pi services appear on VLAN 50** — disconnect the console, stop the rollout and review actual VLAN membership, host listeners, relays and both families' forwarding rules. A router firewall cannot isolate same-link peers.
+- **Pi DNS, default route or existing workloads change** — follow the [child-only rollback](DEPLOYMENT.md#home-assistant-os-on-the-pi). Leave end0 in service. For a router regression use the [Safe Mode recovery procedure](MIKROTIK_VLAN.md#change-and-recovery-checkpoints).
 
 ## Lost administrator password
 
