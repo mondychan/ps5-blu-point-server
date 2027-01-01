@@ -1,16 +1,29 @@
 # PS5 Blu-Point Server Manager
 
-Self-hosted FastAPI console for one administrator. It shows manager uptime, firmware notes, container interfaces, pinned upstream metadata and recent activity. Settings and a private file archive persist in a Docker volume.
+Self-hosted FastAPI console for one administrator. It shows manager uptime, firmware notes, container interfaces, pinned upstream metadata and recent activity. Settings, a private payload archive and exploit run history persist in a Docker volume.
+
+## Exploit integration
+
+The manager fetches a pinned commit from [ps5-blu-point](https://github.com/Gl0ttis/ps5-blu-point) and manages the upstream `exploit.py` as a supervised subprocess. Two modes are available:
+
+- **forever** — persistent listener that jailbreaks any PS5 connecting on the configured interface
+- **single** — one-shot attempt (up to 15 retries) then exits
+
+Payloads are uploaded as ELF files through the WebUI, stored with SHA-256 deduplication, and passed to the exploit via `--send`. The exploit control panel configures firmware version, network interface, RA settings, peer MAC and dry-run mode.
+
+## Project manager
 
 Open **Projects** to upload a Python ZIP, inspect files and run a script offline with live output. See [project packaging](PROJECTS.md), [execution and history](EXECUTION.md) and [isolation limits](SECURITY.md#offline-execution).
 
-The local self-test checks the database, settings, file integrity and event loop. Selected files can be exported as a verified ZIP. There is no console communication, payload execution, exploit code or bundled third-party ELF. The manager checks public GitHub metadata without checking out upstream code.
+The local self-test checks the database, settings, file integrity and event loop. Selected files can be exported as a verified ZIP.
 
 [Desktop screenshot](docs/desktop.png) · [Mobile screenshot](docs/mobile.png) · [Release notes](CHANGELOG.md)
 
 ## Home Assistant OS
 
-After the matching multi-architecture GHCR image is public, add this repository in **Settings → Apps → App store → ⋮ → Repositories**. Install **Blu-Point Server**, start it and enable **Show in sidebar**. Open it as a Home Assistant administrator. No second password, host port, VLAN or host Docker access is needed. See [installation and recovery](DEPLOYMENT.md#home-assistant-os-on-the-pi).
+After the matching multi-architecture GHCR image is public, add this repository in **Settings → Apps → App store → ⋮ → Repositories**. Install **Blu-Point Server**, start it and enable **Show in sidebar**. Open it as a Home Assistant administrator.
+
+The addon uses host networking with `NET_RAW` for raw IPv6 sockets (required by the exploit). Ingress provides authenticated access on port 8787. See [installation and recovery](DEPLOYMENT.md#home-assistant-os-on-the-pi).
 
 ## Start
 
@@ -32,7 +45,7 @@ Retrieve the generated administrator password once with `docker compose exec man
 
 - [Deployment and recovery](DEPLOYMENT.md)
 - [Settings and local worker](CONFIGURATION.md)
-- [File archive and backup format](PAYLOADS.md)
+- [Payload archive and backup format](PAYLOADS.md)
 - [Topology and open decisions](NETWORK_ARCHITECTURE.md)
 - [Manual MikroTik VLAN planning](MIKROTIK_VLAN.md)
 - [Review, publication and rollback](UPDATES.md)
@@ -60,7 +73,7 @@ From a full checkout, run the following. For an existing deployment, take a cold
 
 ```bash
 test -f .env || cp .env.example .env
-export MANAGER_IMAGE=blu-point-local:0.5.0
+export MANAGER_IMAGE=blu-point-local:0.6.0
 docker compose build manager
 docker compose up -d --no-build --pull never --wait
 curl -fsS http://127.0.0.1:8787/health
