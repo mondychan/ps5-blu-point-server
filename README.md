@@ -13,17 +13,15 @@ Payloads are uploaded as ELF files through the WebUI, stored with SHA-256 dedupl
 
 ## Project manager
 
-Open **Projects** to upload a Python ZIP, inspect files and run a script offline with live output. See [project packaging](PROJECTS.md), [execution and history](EXECUTION.md) and [isolation limits](SECURITY.md#offline-execution).
+Open **Projects** to upload a Python ZIP, inspect files and run a script offline with live output. Projects run in a Landlock + seccomp sandbox with restricted filesystem access and a clean environment.
 
 The local self-test checks the database, settings, file integrity and event loop. Selected files can be exported as a verified ZIP.
-
-[Desktop screenshot](docs/desktop.png) · [Mobile screenshot](docs/mobile.png) · [Release notes](CHANGELOG.md)
 
 ## Home Assistant OS
 
 After the matching multi-architecture GHCR image is public, add this repository in **Settings → Apps → App store → ⋮ → Repositories**. Install **Blu-Point Server**, start it and enable **Show in sidebar**. Open it as a Home Assistant administrator.
 
-The addon uses host networking with `NET_RAW` for raw IPv6 sockets (required by the exploit). Ingress provides authenticated access on port 8787. See [installation and recovery](DEPLOYMENT.md#home-assistant-os-on-the-pi).
+The addon uses host networking with `NET_RAW` for raw IPv6 sockets (required by the exploit). Ingress provides authenticated access on port 8787.
 
 ## Start
 
@@ -40,17 +38,6 @@ docker compose up -d
 For the first installation before GHCR publication, replace the last two commands with `docker compose up -d --build --pull never`. To avoid using a production image name for a local build, set `MANAGER_IMAGE=blu-point-local:dev` in .env first.
 
 Retrieve the generated administrator password once with `docker compose exec manager cat /data/initial-password`. Open <http://127.0.0.1:8787> on the host or use an SSH tunnel. Change the password in Administration. This removes the temporary plaintext file and signs out all sessions.
-
-## Operator guides
-
-- [Deployment and recovery](DEPLOYMENT.md)
-- [Settings and local worker](CONFIGURATION.md)
-- [Payload archive and backup format](PAYLOADS.md)
-- [Topology and open decisions](NETWORK_ARCHITECTURE.md)
-- [Manual MikroTik VLAN planning](MIKROTIK_VLAN.md)
-- [Review, publication and rollback](UPDATES.md)
-- [Security model](SECURITY.md)
-- [Troubleshooting](TROUBLESHOOTING.md)
 
 ## Local development
 
@@ -73,7 +60,7 @@ From a full checkout, run the following. For an existing deployment, take a cold
 
 ```bash
 test -f .env || cp .env.example .env
-export MANAGER_IMAGE=blu-point-local:0.6.0
+export MANAGER_IMAGE=blu-point-local:0.6.1
 docker compose build manager
 docker compose up -d --no-build --pull never --wait
 curl -fsS http://127.0.0.1:8787/health
