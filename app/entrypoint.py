@@ -1,8 +1,9 @@
 """Prepare the manager and projects subtrees on Supervisor's /data mount."""
 
+import ctypes
+import ctypes.util
 import json
 import os
-import shutil
 import stat
 from pathlib import Path
 
@@ -85,6 +86,40 @@ def _uvicorn_cmd():
     ]
 
 
+def _drop_privileges():
+    """Drop from root to UID 10001, preserving CAP_NET_RAW if available.
+
+    Uses prctl(PR_CAP_AMBIENT, RAISE) to promote CAP_NET_RAW into the
+    ambient set before dropping uid/gid.  The raise silently fails with
+    EPERM when the capability isn't in the bounding set (e.g. CI
+    containers without --cap-add NET_RAW), in which case we fall back
+    to bare setuid.
+    """
+    CAP_NET_RAW = 13
+    PR_CAP_AMBIENT = 47
+    PR_CAP_AMBIENT_RAISE = 2
+
+    try:
+        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
+        prctl = libc.prctl
+        prctl.restype = ctypes.c_int
+        prctl.argtypes = [
+            ctypes.c_int,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+            ctypes.c_ulong,
+        ]
+        # Raise into ambient.  Fails with EPERM if not in bounding set.
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_NET_RAW, 0, 0)
+    except Exception:
+        pass
+
+    os.setgroups([])
+    os.setgid(UID)
+    os.setuid(UID)
+
+
 if __name__ == "__main__":
     ingress = os.getenv("DEPLOYMENT_MODE", "standalone") == "ingress"
     if ingress:
@@ -97,43 +132,9 @@ if __name__ == "__main__":
         if ingress:
             prepare(PRIVATE)
             prepare(PRIVATE.parent / "projects", nested=True)
-            os.setgroups([])
-            os.setgid(UID)
-            os.setuid(UID)
-            os.execvp("uvicorn", cmd)
 
-        # Drop from root to UID 10001 using setpriv so that CAP_NET_RAW
-        # (from --cap-add NET_RAW) is promoted into the ambient set and
-        # survives the uid transition.  A bare setuid() clears the ambient
-        # set on some kernels; setpriv handles the cap_* + prctl sequence
-        # correctly.
-        setpriv = shutil.which("setpriv")
-        if setpriv:
-            os.execvp(
-                setpriv,
-                [
-                    setpriv,
-                    "--reuid",
-                    str(UID),
-                    "--regid",
-                    str(UID),
-                    "--clear-groups",
-                    "--inh-caps",
-                    "+net_raw",
-                    "--ambient-caps",
-                    "+net_raw",
-                    "--",
-                ]
-                + cmd,
-            )
-        else:
-            # Fallback: bare setuid without ambient caps.  The exploit
-            # will fail with a clear "Raw socket denied" message but the
-            # manager itself still works.
-            os.setgroups([])
-            os.setgid(UID)
-            os.setuid(UID)
-            os.execvp("uvicorn", cmd)
+        _drop_privileges()
+        os.execvp("uvicorn", cmd)
 
     if os.getuid() != UID or os.getgid() != UID:
         raise SystemExit("Unexpected runtime identity")
