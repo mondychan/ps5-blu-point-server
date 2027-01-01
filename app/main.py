@@ -389,12 +389,27 @@ async def secure(req: Request, call_next):
             return response
         trusted = identity(req)
         if not trusted:
-            return Response(status_code=403)
-        req.state.prefix, origin, req.state.csrf = trusted
-        if path.rstrip("/") in {"/api/login", "/api/logout", "/api/password"}:
-            return Response(status_code=404)
-        if write and req.headers.get("x-csrf") != req.state.csrf:
-            return Response(status_code=403)
+            if req.client and req.client.host == "172.30.32.2":
+                # From Supervisor but identity headers are invalid → reject.
+                return Response(status_code=403)
+            # Check if this is a direct LAN connection (no ingress headers).
+            # A spoofed request would have some ingress headers but wrong IP.
+            has_ingress_headers = any(
+                h in req.headers
+                for h in ("x-forwarded-prefix", "x-ingress-path", "x-remote-user-id")
+            )
+            if has_ingress_headers:
+                # Spoofed ingress headers from non-Supervisor IP → reject.
+                return Response(status_code=403)
+            # Direct LAN access (e.g. from another PC).  Accept any host;
+            # session auth + CSRF still protect writes.
+            origin = ("https://" if HTTPS else "http://") + host
+        else:
+            req.state.prefix, origin, req.state.csrf = trusted
+            if path.rstrip("/") in {"/api/login", "/api/logout", "/api/password"}:
+                return Response(status_code=404)
+            if write and req.headers.get("x-csrf") != req.state.csrf:
+                return Response(status_code=403)
     else:
         if host not in HOSTS:
             return Response(status_code=400)
@@ -412,7 +427,7 @@ async def secure(req: Request, call_next):
         if not INGRESS and (length is None or "transfer-encoding" in req.headers):
             return Response(status_code=413)
     if (
-        not INGRESS
+        (not INGRESS or not trusted)
         and path not in ("/", "/health", "/api/login")
         and not path.startswith("/static/")
     ):
