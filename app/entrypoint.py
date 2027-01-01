@@ -1,0 +1,62 @@
+"""Prepare only the private manager subtree on Supervisor's /data mount."""
+
+import os
+import stat
+from pathlib import Path
+
+UID = 10001
+PRIVATE = Path("/data/manager")
+
+
+def prepare(path):
+    path.mkdir(mode=0o700, exist_ok=True)
+    # Supervisor restores files by copying them as root. Reject links and
+    # special files before fixing ownership, including links to options.json.
+    fd = os.open(path, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        for root, dirs, files, dir_fd in os.fwalk(
+            ".", dir_fd=fd, follow_symlinks=False
+        ):
+            if root != "." and dirs or set(dirs) - {"payloads"}:
+                raise RuntimeError("Unexpected manager directory")
+            for name in dirs + files:
+                info = os.stat(name, dir_fd=dir_fd, follow_symlinks=False)
+                if name in dirs:
+                    if not stat.S_ISDIR(info.st_mode):
+                        raise RuntimeError("Unsafe directory")
+                elif not stat.S_ISREG(info.st_mode) or info.st_nlink != 1:
+                    raise RuntimeError("Unsafe manager file")
+                os.chown(name, UID, UID, dir_fd=dir_fd, follow_symlinks=False)
+            os.fchmod(dir_fd, 0o700)
+            os.fchown(dir_fd, UID, UID)
+    finally:
+        os.close(fd)
+
+
+if __name__ == "__main__":
+    ingress = os.getenv("DEPLOYMENT_MODE", "standalone") == "ingress"
+    if ingress:
+        os.environ["DATA_DIR"] = str(PRIVATE)
+    if os.getuid() == 0:
+        if ingress:
+            prepare(PRIVATE)
+        os.setgroups([])
+        os.setgid(UID)
+        os.setuid(UID)
+    if os.getuid() != UID or os.getgid() != UID:
+        raise SystemExit("Unexpected runtime identity")
+    os.execvp(
+        "uvicorn",
+        [
+            "uvicorn",
+            "app.main:app",
+            "--host",
+            "0.0.0.0",
+            "--port",
+            "8787",
+            "--no-proxy-headers",
+            "--no-access-log",
+            "--limit-concurrency",
+            "8",
+        ],
+    )

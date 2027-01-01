@@ -9,6 +9,9 @@ def test_update(monkeypatch, tmp_path):
     pin = tmp_path / "upstream.json"
     version = tmp_path / "VERSION"
     version.write_text("1.0.2")
+    (tmp_path / "blu_point").mkdir()
+    metadata = tmp_path / "blu_point/config.yaml"
+    metadata.write_text('version: "1.0.2"')
     for filename in (".env.example", "compose.yaml"):
         (tmp_path / filename).write_text("ps5-blu-point-server:1.0.2")
     old = {"commit": "1" * 40, "release": "v1"}
@@ -26,6 +29,7 @@ def test_update(monkeypatch, tmp_path):
     sync.sync(tmp_path, "test")
     assert json.loads(pin.read_text()) == new
     assert version.read_text().strip() == "1.0.3"
+    assert metadata.read_text() == 'version: "1.0.3"'
     assert "3 commits ahead" in (tmp_path / "summary.md").read_text()
     assert (tmp_path / ".env.example").read_text().endswith(":1.0.3")
     assert json.loads((tmp_path / "upstream.previous.json").read_text()) == old

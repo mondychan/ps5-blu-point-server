@@ -12,22 +12,34 @@ concurrency: production-release
 jobs:
   verify:
     if: github.ref == 'refs/heads/main' && inputs.approved_sha == github.sha
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: amd64
+          - runner: ubuntu-24.04-arm
+            platform: arm64
+    runs-on: ${{ matrix.runner }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
           fetch-depth: 0
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.11"
       - run: pip install -r requirements.txt && pip install pytest
+      - uses: docker/setup-buildx-action@v3
       - run: scripts/check.sh
-      - run: docker save blu-candidate | gzip > candidate.tar.gz
+        env:
+          TARGET_ARCH: ${{ matrix.platform }}
+      - run: scripts/ha_runtime.sh
+      - run: docker save blu-candidate | gzip > candidate-${{ matrix.platform }}.tar.gz
       - uses: actions/upload-artifact@v4
         with:
-          name: candidate
-          path: candidate.tar.gz
+          name: candidate-${{ matrix.platform }}
+          path: candidate-${{ matrix.platform }}.tar.gz
           retention-days: 7
   publish:
     needs: verify
@@ -37,10 +49,12 @@ jobs:
       packages: write
       contents: write
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
       - uses: actions/download-artifact@v4
         with:
-          name: candidate
+          pattern: candidate-*
+          merge-multiple: true
+      - uses: docker/setup-buildx-action@v3
       - env:
           GH_TOKEN: ${{ github.token }}
         run: |
@@ -49,13 +63,22 @@ jobs:
           test -z "$(git ls-remote --tags origin "refs/tags/v$version")"
           image="ghcr.io/${GITHUB_REPOSITORY,,}:$version"
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
-          docker load -i candidate.tar.gz
-          docker tag blu-candidate "$image"
+          refs=()
+          for arch in amd64 arm64; do
+            docker load -i "candidate-$arch.tar.gz"
+            test "$(docker inspect -f '{{.Architecture}}' blu-candidate)" = "$arch"
+            ref="$image-$arch"
+            docker tag blu-candidate "$ref"
+            docker push "$ref"
+            refs+=("$ref")
+          done
+          docker buildx imagetools create -t "$image" "${refs[@]}"
+          docker buildx imagetools inspect --raw "$image" | jq -e '
+            [.manifests[].platform | .os + "/" + .architecture] | sort == ["linux/amd64","linux/arm64"]'
+          digest=$(docker buildx imagetools inspect "$image" --format '{{.Manifest.Digest}}')
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          repo="${image%:*}"
+          docker buildx imagetools create -t "$repo:latest" "$repo@$digest"
           git tag "v$version" "$GITHUB_SHA"
           git push origin "refs/tags/v$version"
-          docker push "$image"
-          stable="ghcr.io/${GITHUB_REPOSITORY,,}:latest"
-          docker tag "$image" "$stable"
-          docker push "$stable"
-          digest=$(docker inspect --format='{{index .RepoDigests 0}}' "$image")
-          gh release create "v$version" --verify-tag --title "v$version" --notes "MANAGER_IMAGE=$digest" --generate-notes
+          gh release create "v$version" --verify-tag --title "v$version" --notes "MANAGER_IMAGE=$repo@$digest" --generate-notes

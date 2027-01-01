@@ -20,12 +20,13 @@ from argon2 import PasswordHasher
 from argon2.exceptions import VerifyMismatchError
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .archive import CAPACITY, MAX_FILE, Record, inspect_file, metadata
 from .diagnostics import interfaces, snapshot
+from .ingress import LIMITS, BodyLimit, identity
 from .integration import application_status
 from .jobs import Worker
 from .packages import Selection, build, checked
@@ -35,6 +36,9 @@ ROOT = Path(__file__).resolve().parents[1]
 DATA = Path(os.getenv("DATA_DIR", "/data"))
 PIN = json.loads((ROOT / "upstream.json").read_text())
 VERSION = (ROOT / "VERSION").read_text().strip()
+INGRESS = {"standalone": False, "ingress": True}[
+    os.getenv("DEPLOYMENT_MODE", "standalone")
+]
 HTTPS = {"true": True, "false": False}[os.getenv("SECURE_COOKIE", "false")]
 HOSTS = os.getenv("MANAGEMENT_HOSTS", "localhost:8787,127.0.0.1:8787").split(",")
 COOKIE = "__Host-blupoint" if HTTPS else "blupoint"
@@ -232,13 +236,13 @@ async def lifespan(app):
     commit;
     """)
     with db:
-        if not db.execute("select 1 from admin").fetchone():
+        if not INGRESS and not db.execute("select 1 from admin").fetchone():
             password = secrets.token_urlsafe(24)
             atomic_write(DATA / "initial-password", (password + "\n").encode())
             db.execute("insert into admin values (?)", (hasher.hash(password),))
         if not db.execute("select 1 from config").fetchone():
             initial = Settings.model_validate(
-                yaml.safe_load((ROOT / "config.yaml").read_text())
+                yaml.safe_load((ROOT / "manager-defaults.yaml").read_text())
             )
             db.execute(
                 "insert into config values (?)", (yaml.safe_dump(initial.model_dump()),)
@@ -260,7 +264,13 @@ async def lifespan(app):
         db.close()
 
 
-app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+app = FastAPI(
+    redirect_slashes=False,
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 
 @app.exception_handler(RequestValidationError)
@@ -271,6 +281,7 @@ async def invalid_request(req, exc):
     )
 
 
+app.add_middleware(BodyLimit)
 app.mount("/static", StaticFiles(directory=ROOT / "app/static"))
 
 
@@ -280,30 +291,47 @@ def sid(req):
 
 @app.middleware("http")
 async def secure(req: Request, call_next):
-    host = req.headers.get("host")
-    if host not in HOSTS:
-        return Response(status_code=400)
     path = req.url.path
-    if req.method != "GET":
+    host = req.headers.get("host")
+    write = req.method != "GET"
+    req.state.prefix = ""
+    if INGRESS:
         if (
-            req.headers.get("origin") != ("https://" if HTTPS else "http://") + host
-            or req.headers.get("x-manager") != "1"
+            path == "/health"
+            and not write
+            and req.client
+            and req.client.host == "127.0.0.1"
         ):
+            return JSONResponse(await health())
+        trusted = identity(req)
+        if not trusted:
             return Response(status_code=403)
-        limit = {
-            "/api/archive/export": 32768,
-            "/api/restore": 48 * 1024 * 1024,
-            "/api/upload": MAX_FILE,
-        }.get(path, 4096)
-        length = req.headers.get("content-length", "")
-        if (
+        req.state.prefix, origin, req.state.csrf = trusted
+        if path.rstrip("/") in {"/api/login", "/api/logout", "/api/password"}:
+            return Response(status_code=404)
+        if write and req.headers.get("x-csrf") != req.state.csrf:
+            return Response(status_code=403)
+    else:
+        if host not in HOSTS:
+            return Response(status_code=400)
+        origin = ("https://" if HTTPS else "http://") + host
+    if write:
+        if req.headers.get("origin") != origin or req.headers.get("x-manager") != "1":
+            return Response(status_code=403)
+        length = req.headers.get("content-length")
+        if length is not None and (
             not length.isdecimal()
             or len(length) > 10
-            or int(length) > limit
-            or "transfer-encoding" in req.headers
+            or int(length) > LIMITS.get(path, 4096)
         ):
             return Response(status_code=413)
-    if path not in ("/", "/health", "/api/login") and not path.startswith("/static/"):
+        if not INGRESS and (length is None or "transfer-encoding" in req.headers):
+            return Response(status_code=413)
+    if (
+        not INGRESS
+        and path not in ("/", "/health", "/api/login")
+        and not path.startswith("/static/")
+    ):
         row = db.execute(
             "select csrf from sessions where id=? and expires>?",
             (sid(req), time.time()),
@@ -314,10 +342,11 @@ async def secure(req: Request, call_next):
             return Response(status_code=403)
         req.state.csrf = row[0]
     response = await call_next(req)
+    frames = "'self'" if INGRESS else "'none'"
     response.headers.update(
         {
             "Cache-Control": "no-store",
-            "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'; object-src 'none'; base-uri 'none'; form-action 'self'",
+            "Content-Security-Policy": f"default-src 'self'; frame-ancestors {frames}; object-src 'none'; base-uri 'none'; form-action 'self'",
             "X-Content-Type-Options": "nosniff",
             "Referrer-Policy": "no-referrer",
         }
@@ -326,8 +355,11 @@ async def secure(req: Request, call_next):
 
 
 @app.get("/")
-async def home():
-    return FileResponse(ROOT / "app/static/index.html")
+async def home(req: Request):
+    html = (ROOT / "app/static/index.html").read_text()
+    return Response(
+        html.replace("__PREFIX__", req.state.prefix), media_type="text/html"
+    )
 
 
 @app.get("/health")
@@ -424,7 +456,7 @@ async def state(req: Request):
         pin=PIN,
         updates=observation,
         files=inventory(),
-        initial=(DATA / "initial-password").exists(),
+        initial=not INGRESS and (DATA / "initial-password").exists(),
         logs=[
             json.loads(r[0])
             for r in db.execute("select event from logs order by rowid desc limit 50")
