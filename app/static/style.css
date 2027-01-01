@@ -33,3 +33,14 @@ input[type=checkbox]{accent-color:#398aff}
 #logs{max-height:260px;overflow:auto;margin-top:18px;background:#0a1220;padding:14px;border-radius:10px;white-space:pre-wrap;color:#c1d5ee}
 output{position:fixed;bottom:24px;left:50%;transform:translateX(-50%);background:#dcebff;color:#12223b;padding:12px 24px;border-radius:10px;box-shadow:0 6px 24px #0007}
 @media(max-width:720px){.grid{display:block}article{padding:18px}header small{display:none}main{margin:26px auto}.button{margin-bottom:6px}nav{gap:16px;font-size:14px}}
+#interfaces>div>div:not(.item){display:grid;grid-template-columns:55px minmax(0,1fr);padding-top:4px}
+#interfaces .item{padding-bottom:5px}
+#warnings,.warn{color:#ffd188}
+#diagnostics .row h2{margin:0}
+#settings+.line a{color:var(--accent)}
+#tag{font-size:32px}
+#uptime{font-size:48px}
+#logs{min-height:90px}
+button:disabled{cursor:wait;opacity:.55}
+:focus-visible{outline:2px solid var(--accent);outline-offset:3px}
+@media(max-width:720px){nav{flex-wrap:wrap;gap:10px 16px;font-size:13px}h1{margin-bottom:0}.item{gap:8px}input,select{font-size:16px}output{width:90%}}

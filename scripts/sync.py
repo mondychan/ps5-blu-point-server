@@ -17,7 +17,7 @@ def sync(root, token):
         return
     compare = f"{old['commit']}...{new['commit']}"
     summary = [
-        f"Stable release tag moved from `{old['release']}` to `{new['release']}`.",
+        f"Stable release comparison from `{old['release']}` to `{new['release']}`.",
         f"[Compare commits](https://github.com/{REPO}/compare/{compare})",
         "This change updates reference metadata only.",
     ]
@@ -30,6 +30,25 @@ def sync(root, token):
         )
         if response.is_success:
             data = response.json()
+            paths = [entry["filename"].lower() for entry in data.get("files", [])]
+            categories = {
+                "Documentation": (".md", ".rst", "docs/"),
+                "Dependencies": (
+                    "requirements",
+                    "lock",
+                    "package.json",
+                    "dockerfile",
+                    "pyproject",
+                ),
+                "Interfaces": ("api", "interface", "schema", "protocol"),
+            }
+            summary.append(
+                "Changed paths by category (first 300 files, heuristic) — "
+                + ", ".join(
+                    f"{label} {sum(any(token in name for token in tokens) for name in paths)}"
+                    for label, tokens in categories.items()
+                )
+            )
             summary.append(
                 f"GitHub reports {int(data['ahead_by'])} commits ahead and {int(data['behind_by'])} behind the pin."
             )
@@ -44,6 +63,7 @@ def sync(root, token):
         path = root / filename
         prefix = "ps5-blu-point-server:"
         path.write_text(path.read_text().replace(prefix + previous, prefix + proposed))
+    (root / "upstream.previous.json").write_text(pin.read_text())
     pin.write_text(json.dumps(new, indent=2) + "\n")
     (root / "summary.md").write_text("\n\n".join(summary) + "\n")
 

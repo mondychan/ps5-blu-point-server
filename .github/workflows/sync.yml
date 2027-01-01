@@ -13,6 +13,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.11"
@@ -22,7 +24,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python -m scripts.sync
       - if: hashFiles('summary.md') != ''
-        run: scripts/check.sh
+        run: |
+          ALLOW_NO_DOCKER=1 scripts/check.sh
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+          if docker info >/dev/null 2>&1; then
+            echo "Candidate and upgrade tests passed" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "Docker unavailable, candidate skipped" >> "$GITHUB_STEP_SUMMARY"
+          fi
       - name: Propose tested change
         if: hashFiles('summary.md') != ''
         env:
@@ -32,7 +41,7 @@ jobs:
           git config user.email 41898282+github-actions[bot]@users.noreply.github.com
           branch=automation/upstream
           git switch -c "$branch"
-          git add VERSION upstream.json .env.example compose.yaml
+          git add upstream.previous.json VERSION upstream.json .env.example compose.yaml
           git commit -m "Refresh upstream metadata"
           git fetch origin '+refs/heads/*:refs/remotes/origin/*'
           git push --force-with-lease origin "HEAD:refs/heads/$branch"
@@ -41,3 +50,5 @@ jobs:
           else
             gh pr create --head "$branch" --base main --title "Refresh upstream metadata" --body-file summary.md
           fi
+      - if: always()
+        run: echo "Workflow result — ${{ job.status }}" >> "$GITHUB_STEP_SUMMARY"

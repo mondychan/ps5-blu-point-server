@@ -128,3 +128,97 @@ def test_restart(tmp_path, monkeypatch):
     with TestClient(main.app, base_url=HOST, headers=HEADERS) as restarted:
         auth(restarted)
         assert restarted.get("/api/backup").json() == previous
+
+
+def test_settings_versions(client):
+    auth(client)
+    headers = {"If-Match": "0"}
+    data = client.get("/api/config/json").json()
+    assert yaml.safe_load(client.get("/api/config/yaml").text) == data
+    assert client.post("/api/config", json=data, headers=headers).is_success
+    assert client.post("/api/config", json=data, headers=headers).status_code == 409
+    assert client.get("/api/state").json()["revision"] == 1
+
+
+def test_expiration_and_redaction(client):
+    auth(client)
+    secret = "x" * 300
+    assert secret not in client.post("/api/password", json={"password": secret}).text
+    with main.db:
+        main.db.execute("update sessions set expires=0")
+    assert client.get("/api/config/json").status_code == 401
+    assert client.post("/api/delete?name=test.elf").status_code == 401
+
+
+def test_missing(client):
+    auth(client)
+    assert client.post("/api/upload?name=stored.elf", content=ELF).is_success
+    info = client.get("/api/state").json()["files"][0]
+    assert info["machine"] == "x86-64" and info["bits"] == 64
+    blob = main.folder / info["digest"]
+    assert blob.stat().st_mode & 0o777 == 0o600
+    blob.unlink()
+    assert "missing" in client.get("/api/state").json()["files"][0]["status"]
+    assert client.get("/api/backup").status_code == 409
+    blob.symlink_to(main.DATA / "initial-password")
+    assert client.get("/api/backup").status_code == 409
+
+
+@pytest.mark.parametrize(
+    "position,value", [(4, 3), (5, 3), (6, 0), (18, 0), (52, 0), (68, 1)]
+)
+def test_invalid_elf(position, value):
+    data = bytearray(ELF)
+    data[position] = value
+    if position == 68:
+        data[88] = 255
+    with pytest.raises(ValueError):
+        main.inspect_file("broken.elf", data)
+
+
+def test_network(client, monkeypatch):
+    from app import diagnostics
+
+    auth(client)
+    interface = client.get("/api/diagnostics").json()["networks"][0]
+    assert {"mac", "ipv4", "ipv6", "mtu", "up"} <= set(interface)
+    data = client.get("/api/config/json").json()
+    data["interface"] = interface["name"]
+    assert client.post("/api/config", json=data).is_success
+    monkeypatch.setattr(
+        diagnostics, "interfaces", lambda: [{**interface, "up": False, "mtu": 1}]
+    )
+    assert len(client.get("/api/diagnostics").json()["warnings"]) == 2
+    monkeypatch.setattr(diagnostics, "interfaces", lambda: [])
+    assert "missing" in client.get("/api/diagnostics").json()["warnings"][0]
+    data["interface"] = ""
+    assert client.post("/api/config", json=data).is_success
+    assert "Previous" in client.get("/api/diagnostics").json()["warnings"][0]
+
+
+def test_migrate(tmp_path, monkeypatch):
+    import sqlite3
+
+    monkeypatch.setattr(main, "DATA", tmp_path)
+    old = sqlite3.connect(tmp_path / "manager.sqlite")
+    old.executescript(
+        'create table config(document text); insert into config values (\'{firmware: "1.00", interface: "", check_updates: false}\');'
+    )
+    old.close()
+    with TestClient(main.app, base_url=HOST, headers=HEADERS) as c:
+        auth(c)
+        assert main.db.execute("pragma user_version").fetchone()[0] == 1
+        assert c.get("/api/state").json()["config"]["firmware"] == "1.00"
+
+
+def test_import(client):
+    auth(client)
+    for fmt in ["yaml", "json"]:
+        data = client.get("/api/config/" + fmt).content
+        assert client.post("/api/config/import", content=data).is_success
+    for raw in [
+        "!!invalid x",
+        "x: &loop [*loop]",
+        'firmware: ""\ninterface: ""\ncheck_updates: true\ncheck_updates: false',
+    ]:
+        assert client.post("/api/config/import", content=raw).status_code == 400
