@@ -58,7 +58,7 @@ From a full checkout, run the following. For an existing deployment, take a cold
 
 ```bash
 test -f .env || cp .env.example .env
-export MANAGER_IMAGE=blu-point-local:0.4.0
+export MANAGER_IMAGE=blu-point-local:0.5.0
 docker compose build manager
 docker compose up -d --no-build --pull never --wait
 curl -fsS http://127.0.0.1:8787/health

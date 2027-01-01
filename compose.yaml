@@ -1,7 +1,7 @@
 services:
   manager:
     # Application only. Keep the project bridge separate from host VLAN interfaces.
-    image: ${MANAGER_IMAGE:-ghcr.io/mondychan/ps5-blu-point-server:0.4.0}
+    image: ${MANAGER_IMAGE:-ghcr.io/mondychan/ps5-blu-point-server:0.5.0}
     build: .
     restart: unless-stopped
     user: "10001:10001"
@@ -10,6 +10,12 @@ services:
       - "127.0.0.1:8787:8787"
     environment:
       DEPLOYMENT_MODE: standalone
+      PROJECT_UPLOAD_MIB: ${PROJECT_UPLOAD_MIB:-8}
+      PROJECT_EXPANDED_MIB: ${PROJECT_EXPANDED_MIB:-32}
+      PROJECT_ENTRIES: ${PROJECT_ENTRIES:-512}
+      PROJECT_RATIO: ${PROJECT_RATIO:-100}
+      PROJECT_TIMEOUT: ${PROJECT_TIMEOUT:-60}
+      PROJECT_OUTPUT_KIB: ${PROJECT_OUTPUT_KIB:-32}
       MANAGEMENT_HOSTS: "127.0.0.1:8787,localhost:8787,${MANAGEMENT_HOST:-localhost:8787}"
       SECURE_COOKIE: ${SECURE_COOKIE:-false}
     volumes:

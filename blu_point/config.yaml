@@ -1,6 +1,6 @@
 name: Blu-Point Server
 slug: blu_point
-version: "0.4.0"
+version: "0.5.0"
 description: Private manager for local diagnostics, settings and file archives
 url: https://github.com/mondychan/ps5-blu-point-server
 image: ghcr.io/mondychan/ps5-blu-point-server
