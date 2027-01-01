@@ -25,3 +25,12 @@ docker compose exec manager cat /data/initial-password
 ```
 
 Rotate immediately and verify that the prior account no longer works.
+
+## Upgrade and diagnostics
+
+- **409 when saving** — another tab saved settings. Reload, review changes and reapply edits.
+- **409 when backing up** — check File archive for missing entries and recover from a trusted snapshot. Full checksum checks can detect damage even when presence checks pass.
+- **400 on import** — use the exported flat three-field document. Quote numeric firmware values and clear a stale interface name.
+- **Interface properties changed** — confirm the Docker bridge addresses and active selection. Save settings to accept the current snapshot.
+- **Unsupported newer database** — start the matching newer image or restore a cold copy for the intended release. Never edit SQLite user_version manually.
+- **Smoke test port conflict** — use an isolated runner with loopback port 8787 free. Leave the live service untouched.

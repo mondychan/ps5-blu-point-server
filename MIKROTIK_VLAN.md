@@ -77,3 +77,7 @@ If IPv6 is disabled system-wide, keep it disabled or install equivalent policy b
 Connect a test client to ether5. Confirm it receives a lease in the expected range. Confirm that router administration, management hosts, the manager port and the Internet are unreachable from that client. Check drop counters. From the independent management connection, verify SSH to the Docker host and the local dashboard still work. Commit Safe Mode with Ctrl-X only after these checks.
 
 For rollback disconnect the client and disable ether5's bridge port, console-dhcp and console50. Reverse only the entries created above using your saved export as a reference. Remove isolation rules last. The application never writes router or host network configuration.
+
+## Dashboard interpretation
+
+Compose publishes 127.0.0.1:8787 only and uses its project bridge. The dashboard samples interfaces inside that namespace. It cannot verify router VLAN filtering, inspect the physical switch port or change MTU. Leave the selection unassigned if no relevant interface exists. Confirm isolation directly on RouterOS and with the test client described above.

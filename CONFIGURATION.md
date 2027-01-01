@@ -17,3 +17,28 @@ The interface list comes from the container network namespace. An eth0 here typi
 app/integration.py defines Monitor. The manager passes validated firmware, interface and an event callback to configure. status returns a JSON-compatible snapshot of mode, process, pid, started (Unix seconds), state, firmware and interface. The mock observes the manager process only. Its uptime does not imply console readiness. Keep implementations fast and read-only. Avoid logging credentials, file content or personal data. There is no plugin loader, shell hook, device API or file-delivery callback.
 
 GET /health checks SQLite availability without authentication. GET /api/state returns authenticated status, interfaces, configuration, archive metadata, CSRF token, upstream observations and the latest 50 events. The visible dashboard refreshes every three seconds. Up to 500 events persist in SQLite with time, level and message fields. The same events are emitted through the server logger.
+
+## Settings transfer and diagnostics in 0.2.0
+
+Use Export settings for a portable copy without files. Import settings prompts before replacing the three active fields. Both JSON and YAML must encode a single flat mapping, at most 4096 bytes. For example,
+
+```yaml
+firmware: "1.00"
+interface: ""
+check_updates: true
+```
+
+| Authenticated endpoint | Behavior |
+| --- | --- |
+| GET /api/config/json or /api/config/yaml | Download current settings |
+| POST /api/config/import | Raw JSON or YAML bytes, validated like a settings save |
+| POST /api/config | JSON object with all three fields |
+| GET /api/diagnostics | Read-only interface snapshot, selected name, warnings and Unix sample time |
+| GET /api/state | Includes diagnostics, settings revision, upstream status and archive inventory |
+| POST /api/upload?name=example.elf | Raw binary archive upload |
+| POST /api/delete?name=example.elf | Remove the named archive entry |
+| GET /api/backup and POST /api/restore | Export and replace settings plus archive in backup format v1 |
+
+Use the authenticated same-origin dashboard. Writes require Origin, X-Manager set to 1, the session cookie and X-CSRF from state. The UI sends the decimal settings revision as If-Match for settings writes and restore. A stale revision returns 409. Legacy clients omitting this header still use last-write-wins. Stop editing and reload after a conflict.
+
+The Network card always operates in read-only mode. It reports MAC, IPv4, IPv6, operational state and MTU. Saving settings takes a new comparison snapshot of the selected interface. Previous selection is retained when switching away from a named interface. Warnings compare live properties against this snapshot and flag missing or down links. A changed Docker MAC or IP after recreation can legitimately trigger a warning. The firmware field is an operator note. The dashboard does not classify hardware compatibility.

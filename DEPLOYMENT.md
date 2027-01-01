@@ -41,3 +41,32 @@ docker compose -p recovered up -d
 ```
 
 Use the same project name for subsequent commands. Confirm health, credentials, file counts and configuration before retiring the original volume.
+
+## Reproduce candidate validation
+
+Use a clean Linux amd64 test machine with port 8787 free. Use a full clone containing fc9892a. Do not run the smoke test on an active management host. It uses a separate Compose project with disposable volumes, local candidate and baseline images, and the checkout's config.yaml. Never enable shell tracing when running the test.
+
+```bash
+python3 -m venv .venv
+. .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip install pytest
+scripts/check.sh
+```
+
+The script checks Compose, builds both versions, waits for Docker health, checks the database and UI, authenticates with the generated password, saves settings and a synthetic ELF, and verifies the archive via backup after container replacement. It repeats using the original image to create the data. It checks logs for successful authentication and shutdown. Production runs should never set ALLOW_NO_DOCKER.
+
+For optional local Chromium checks, use a fresh temporary directory with the Python service. The test changes the temporary settings, imports an export and replaces the screenshots with network addresses masked.
+
+```bash
+python -m pip install playwright
+python -m playwright install --with-deps chromium
+export DATA_DIR="$(mktemp -d)"
+uvicorn app.main:app --host 127.0.0.1 --port 8787 &
+server_pid=$!
+curl --retry 5 --retry-connrefused -fsS http://127.0.0.1:8787/health
+python scripts/browser.py
+kill "$server_pid"
+```
+
+Remove the temporary directory after inspecting the result. It contains a temporary login password.

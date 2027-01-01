@@ -16,7 +16,7 @@ Every six hours or on manual dispatch, Check upstream reads GitHub metadata. A c
 
 1. Check VERSION is an unused semantic version and update .env.example and the Compose fallback for the desired new-install default in a reviewed change. Existing .env files keep their selection. Verify the pin, tests and build logs.
 2. Dispatch Publish approved release on main with its full reviewed SHA. A mismatch skips the job. The workflow tests the manager, builds and smoke-tests an amd64 candidate, and saves the tested image as a short-lived artifact.
-3. Review the exact revision and candidate results in the production environment. After approval the job loads that artifact, creates a vX.Y.Z Git tag, pushes ghcr.io/owner/ps5-blu-point-server:X.Y.Z and creates a release with its immutable digest. It never updates latest. Grant the repository write access to its GHCR package. For anonymous pulls make the package public only if intentionally distributing it.
+3. Review the exact revision and candidate results in the production environment. After approval the job loads that artifact, creates a vX.Y.Z Git tag, pushes ghcr.io/owner/ps5-blu-point-server:X.Y.Z and creates a release with its immutable digest. Only this manually dispatched stable release path also advances latest. Production deployments should stay on an approved digest. Grant the repository write access to its GHCR package. For anonymous pulls make the package public only if intentionally distributing it.
 4. If publication fails after tagging, investigate registry access and inspect the tag and package. Use a fresh reviewed patch version for a retry. Preserve existing tags.
 
 ## Deploy or roll back
@@ -33,3 +33,11 @@ curl -fsS http://127.0.0.1:8787/health
 Verify sign-in, settings and the archive. To revert, restore the previous digest in .env and repeat. If a future database change is incompatible, stop the service and recover the matching pre-upgrade cold backup into a fresh project volume. Keep the failed volume for investigation. Avoid unattended image updaters.
 
 For dependency maintenance review requirements.in and regenerate requirements.txt with `uv pip compile requirements.in --upgrade --generate-hashes -o requirements.txt` under Python 3.11. Review all transitive changes and run scripts/check.sh before merging.
+
+## Candidate builds and revision history
+
+The local build tags are blu-candidate and blu-point:candidate-<short SHA>. They remain local to the builder. On a sync job the SHA refers to the base checkout with the proposed metadata applied. Release verification rebuilds from the exact reviewed main commit. Candidate jobs never publish images. The release workflow accepts numeric X.Y.Z versions only. Do not dispatch a previous version to roll back a deployment.
+
+The dashboard retains the last successful GitHub observation in SQLite across restarts and flags failed checks. The displayed time records a successful metadata lookup, independently of any merge. On the next detected change the PR preserves the prior pin in upstream.previous.json and reports counts of likely documentation, dependency and interface changes using filenames available in GitHub's compare response. Categories can overlap or miss files. Review the linked comparison manually. The previous pin is a history record, not proof of hardware compatibility. Revert an incorrect pin in a reviewed PR and bump the manager version again before publishing.
+
+A sync runner without Docker still runs Python tests and reports the missing build in its summary. Candidate and production verification require Docker. Check the Actions summary and job logs before approval.
