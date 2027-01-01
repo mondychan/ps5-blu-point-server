@@ -45,13 +45,14 @@ def test_metadata():
     assert cfg["environment"] == {"DEPLOYMENT_MODE": "ingress"}
     assert cfg["boot"] == "auto" and cfg["startup"] == "application"
     assert cfg["backup"] == "cold"
-    # Host networking and NET_RAW are required for the exploit subprocess.
-    assert cfg.get("host_network") is True
-    assert cfg.get("privileged") == ["NET_RAW"]
-    # Dynamic ingress port avoids collision with other host-network addons.
-    assert cfg.get("ingress_port") == 0
-    # Reject everything else that would grant excessive host access.
+    from app.entrypoint import _uvicorn_cmd
+    from app.healthcheck import PORT
+
+    cmd = _uvicorn_cmd()
+    assert cfg["ingress_port"] == int(cmd[cmd.index("--port") + 1]) == PORT == 8787
     assert not set(cfg) & {
+        "host_network",
+        "privileged",
         "ports",
         "docker_api",
         "full_access",
@@ -79,7 +80,7 @@ def test_ingress(ingress, tmp_path):
         page.status_code == 200
         and "frame-ancestors 'self'" in page.headers["content-security-policy"]
     )
-    for file in ["ui.js", "style.css", "sha256.min.js"]:
+    for file in ["manager.js", "style.css", "sha256.min.js"]:
         assert PREFIX + "/static/" + file in page.text
         assert ingress.get("/static/" + file).is_success
     assert PREFIX + "/api/backup" in page.text
@@ -196,3 +197,16 @@ def test_options(tmp_path, monkeypatch):
     path.write_text('{"timeout":"bad"}')
     with pytest.raises(ValueError):
         load_options(path)
+
+
+def test_private_listener(ingress):
+    for address in ("127.0.0.1", "192.0.2.3"):
+        direct = TestClient(main.app, client=(address, 1234))
+        assert direct.get("/").status_code == 403
+        assert direct.get("/api/state").status_code == 403
+        assert direct.get("/health").status_code == (
+            200 if address == "127.0.0.1" else 403
+        )
+    assert "exploit" not in ingress.get("/api/state").json()
+    assert ingress.get("/api/exploit/history").status_code == 404
+    assert 'id="exploit"' not in ingress.get("/").text

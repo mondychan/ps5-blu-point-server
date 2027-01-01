@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="en" data-prefix="__PREFIX__">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <title>Blu-Point · Server Manager</title>
+    <link rel="stylesheet" href="__PREFIX__/static/style.css" />
+    <script defer src="__PREFIX__/static/sha256.min.js"></script>
+    <script defer src="__PREFIX__/static/manager.js"></script>
+    <script defer src="__PREFIX__/static/projects.js"></script>
+  </head>
+  <body>
+    <header>
+      <div><i></i>Blu-Point <small>Server Manager</small></div>
+      <button id="exit" hidden>Sign out</button>
+    </header>
+    <main>
+      <p id="loading">Connecting to manager…</p>
+      <form id="login" hidden>
+        <article>
+          <label class="eyebrow">PRIVATE CONSOLE</label>
+          <h1>Sign in</h1>
+          <label
+            >Administrator password<input
+              type="password"
+              id="pass"
+              required
+              autocomplete="current-password" /></label
+          ><button class="primary">Sign in →</button>
+        </article>
+      </form>
+      <section id="dashboard" hidden>
+        <div class="row">
+          <div>
+            <div class="eyebrow" id="version"></div>
+            <h1>Overview</h1>
+          </div>
+          <span class="badge" id="status">Online</span>
+        </div>
+        <nav>
+          <a href="#overview">Overview</a><a href="#worker">Self-test</a
+          ><a href="#diagnostics">Network</a><a href="#projects">Projects</a
+          ><a href="#archive">Archive</a><a href="#activity">Activity</a
+          ><a href="#admin">Administration</a>
+        </nav>
+        <a id="notice" href="#admin" hidden>Change your initial password in Administration →</a>
+        <div class="grid" id="overview">
+          <article class="hero">
+            <h2>Manager uptime</h2>
+            <strong id="uptime"></strong>
+            <p id="process"></p>
+            <div class="line"></div>
+            <b id="memory"></b>
+            <p>Local application · No console connection</p>
+          </article>
+          <article>
+            <div class="row">
+              <h2>Upstream tracker</h2>
+              <small>Pinned</small>
+            </div>
+            <div class="row"><strong id="tag"></strong><code id="sha"></code></div>
+            <p id="checked"></p>
+            <div class="line"></div>
+            <b id="update"></b>
+            <p id="current"></p>
+            <small>Firmware compatibility is unverified</small>
+          </article>
+        </div>
+        <article id="worker">
+          <div class="row">
+            <h2>Local self-test</h2>
+            <span id="jobState" role="status" class="badge">Idle</span>
+          </div>
+          <p>Checks SQLite, settings, archived files and event loop responsiveness.</p>
+          <div class="row">
+            <button id="start" class="primary">Run self-test</button
+            ><button id="cancel" hidden>Cancel test</button><small id="progressText"></small>
+          </div>
+          <progress id="progress" max="100" value="0" aria-label="Self-test progress"></progress>
+          <div id="lastLine"></div>
+          <details id="jobDetails" hidden>
+            <summary>Job details</summary>
+            <small id="jobMeta"></small>
+            <pre id="jobOutput"></pre>
+          </details>
+        </article>
+        <div class="grid">
+          <article>
+            <h2>Configuration</h2>
+            <form id="settings">
+              <label
+                >Firmware version<input id="firmware" placeholder="Unspecified" maxlength="15"
+              /></label>
+              <label>Designated interface<select id="network"></select></label>
+              <label class="check"><input type="checkbox" id="check" /> Check GitHub hourly</label>
+              <button class="primary">Save settings</button>
+            </form>
+            <div class="line">
+              Export settings &nbsp; <a href="__PREFIX__/api/config/json">JSON ↓</a> &nbsp;
+              <a href="__PREFIX__/api/config/yaml">YAML ↓</a>
+              <p>
+                <button id="import">Import settings</button
+                ><input id="settingsFile" type="file" accept=".json,.yaml,.yml" hidden />
+              </p>
+            </div>
+          </article>
+          <article id="diagnostics">
+            <div class="row">
+              <h2>Network</h2>
+              <span class="badge">Read-only</span>
+            </div>
+            <p id="sample"></p>
+            <div id="warnings" role="status"></div>
+            <div id="interfaces"></div>
+          </article>
+        </div>
+        <article id="projects">
+          <div class="row">
+            <h2>Python projects</h2>
+            <button id="uploadProject" class="primary">＋ Upload ZIP</button>
+          </div>
+          <input type="file" id="projectZip" accept=".zip" hidden />
+          <p id="pythonVersion"></p>
+          <div id="library"></div>
+          <div id="inspector" hidden>
+            <div class="grid line">
+              <div>
+                <b id="projectName"></b>
+                <p id="dependencyState"></p>
+                <button id="install">Install bundled dependencies</button>
+                <div id="tree"></div>
+              </div>
+              <div>
+                <b id="sourceName"></b>
+                <pre id="source" tabindex="0"></pre>
+                <form id="launch" hidden>
+                  <label
+                    >Arguments · JSON array<input id="arguments" value="[]" autocomplete="off"
+                  /></label>
+                  <label
+                    >Environment · JSON object<input id="environment" value="{}" autocomplete="off"
+                  /></label>
+                  <label
+                    >Timeout in seconds<input id="timeout" type="number" min="1" required
+                  /></label>
+                  <button class="primary" id="runScript">Run</button>
+                </form>
+              </div>
+            </div>
+          </div>
+          <div class="row line">
+            <h2>Run history</h2>
+            <button id="refreshRuns">Refresh output</button>
+            <button id="clearRuns">Clear history</button>
+          </div>
+          <label>Open execution<select id="runList"></select></label>
+          <div id="result" hidden>
+            <div class="row">
+              <b id="executionState" role="status"></b>
+              <button id="stopRun">Stop</button>
+            </div>
+            <p id="executionInfo"></p>
+            <div class="grid">
+              <div>
+                stdout
+                <pre id="stdout"></pre>
+              </div>
+              <div>
+                stderr
+                <pre id="stderr"></pre>
+              </div>
+            </div>
+          </div>
+          <p id="projectNotice" role="status"></p>
+        </article>
+        <article id="archive">
+          <div class="row">
+            <h2>File archive</h2>
+            <button id="add">＋ Upload ELF</button>
+          </div>
+          <input id="file" type="file" accept=".elf" hidden />
+          <p id="capacity"></p>
+          <div id="files"></div>
+          <div class="line">
+            <div class="row">
+              <h2>Local ZIP export</h2>
+              <small id="selectedCount"></small>
+            </div>
+            <p>Select files above. The list sets their order in the ZIP and manifest only.</p>
+            <div id="selection"></div>
+            <div class="row">
+              <button id="export" class="primary" disabled>Download ZIP</button
+              ><button id="clear" disabled>Clear selection</button>
+            </div>
+            <p id="packageStatus" role="status"></p>
+            <details>
+              <summary>Verify a downloaded ZIP</summary>
+              <label
+                >Expected ZIP SHA-256<input
+                  id="expected"
+                  maxlength="64"
+                  autocomplete="off"
+                  spellcheck="false"
+              /></label>
+              <label>Local ZIP file<input type="file" id="verify" accept=".zip" /></label>
+              <p id="verification" role="status">The file stays in your browser.</p>
+            </details>
+          </div>
+        </article>
+        <article id="activity">
+          <div class="row">
+            <h2>Live activity</h2>
+            <span class="badge" id="live">3s refresh</span>
+          </div>
+          <div id="logs"></div>
+        </article>
+        <div class="grid" id="admin">
+          <article>
+            <h2>Backup &amp; restore</h2>
+            <p>
+              Includes settings, archived files and original project ZIPs. Credentials and activity
+              stay on this server.
+            </p>
+            <a class="button" href="__PREFIX__/api/backup">Download backup</a>
+            <button id="restore">Restore</button
+            ><input id="backup" type="file" accept=".json" hidden />
+          </article>
+          <article id="account" hidden>
+            <h2>Administrator password</h2>
+            <form id="password">
+              <label
+                >New password · 15–256 characters<input
+                  id="newpass"
+                  type="password"
+                  autocomplete="new-password"
+                  minlength="15"
+                  maxlength="256"
+                  required /></label
+              ><button>Change and sign out</button>
+            </form>
+          </article>
+        </div>
+      </section>
+    </main>
+    <output role="status" hidden></output>
+  </body>
+</html>

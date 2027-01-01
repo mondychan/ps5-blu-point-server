@@ -21,7 +21,7 @@ The local self-test checks the database, settings, file integrity and event loop
 
 After the matching multi-architecture GHCR image is public, add this repository in **Settings → Apps → App store → ⋮ → Repositories**. Install **Blu-Point Server**, start it and enable **Show in sidebar**. Open it as a Home Assistant administrator.
 
-The addon uses host networking with `NET_RAW` for raw IPv6 sockets (required by the exploit). Ingress provides authenticated access on port 8787.
+The Home Assistant app provides management only. Supervisor connects to the private container on port 8787. Host networking, raw sockets, direct LAN login and console controls are disabled. Back up and update in place. No changes to host ports are required.
 
 ## Start
 

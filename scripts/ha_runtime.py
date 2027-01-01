@@ -21,13 +21,13 @@ headers = {
 }
 
 with httpx.Client(
-    base_url="http://manager:8787", headers=headers, timeout=12
+    base_url="http://manager:" + sys.argv[-1], headers=headers, timeout=12
 ) as client:
     if sys.argv[1] == "untrusted":
         assert client.get("/api/state").status_code == 403
         sys.exit(0)
-    assert prefix + "/static/ui.js" in client.get("/").raise_for_status().text
-    assert client.get("/static/ui.js").is_success
+    assert prefix + "/static/manager.js" in client.get("/").raise_for_status().text
+    assert client.get("/static/manager.js").is_success
     state = client.get("/api/state").raise_for_status().json()
     client.headers["X-CSRF"] = state["csrf"]
     if sys.argv[1] == "seed":

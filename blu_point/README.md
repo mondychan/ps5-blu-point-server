@@ -1,21 +1,8 @@
 # Blu-Point Server
 
-Self-hosted PS5 Blu-Point exploit manager for Home Assistant OS.
+Open the dashboard through Home Assistant Ingress as an administrator. The app uses an isolated container network with internal HTTP port 8787. It publishes no LAN ports and requests no raw network privileges. This management interface includes diagnostics, file archives and offline projects. Console operations are unavailable.
 
-## Features
-
-- **Exploit control** — run the upstream `exploit.py` in forever or single-shot mode with configurable firmware, network interface, RA settings, peer MAC and dry-run mode
-- **Payload archive** — upload ELF payloads through the WebUI, stored with SHA-256 deduplication and passed to the exploit via `--send`
-- **Project manager** — upload Python ZIP projects, inspect files and run scripts offline in a Landlock + seccomp sandbox
-- **Upstream integration** — auto-fetches pinned commits from [ps5-blu-point](https://github.com/Gl0ttis/ps5-blu-point) with SHA-256 integrity verification
-- **Live logs** — bounded ring buffers for stdout/stderr from exploit and project runs
-- **Persistent history** — exploit and project run snapshots survive manager restarts via SQLite
-
-## Requirements
-
-- **Host networking** with `NET_RAW` capability for raw IPv6 sockets (required by the exploit)
-- **Ingress** for authenticated access through the Home Assistant sidebar
-- Dynamic ingress port (`ingress_port: 0`) to avoid collision with other host-network addons
+For upgrades from 0.6.2 or 0.6.3, take a cold app backup first. Update in place after the matching image is published. Keep Protection mode enabled.
 
 ## Installation
 

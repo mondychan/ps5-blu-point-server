@@ -18,17 +18,19 @@ docker volume create "$volume"
 docker volume create "$recovered"
 # Model a Supervisor bind mount and a private options file.
 docker run --rm --network none -v "$volume:/data" blu-candidate sh -ec '
+  mkdir -p /data/manager/upstream/legacy/cache && touch /data/manager/upstream/legacy/cache/marker
   chown 0:0 /data && chmod 755 /data && echo "{}" > /data/options.json'
 start_app() {
   docker run --name "$container" -d --network "$network" --network-alias manager --ip 172.30.32.10 \
     --init --security-opt no-new-privileges --read-only --tmpfs /tmp \
-    --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
-    -e DEPLOYMENT_MODE=ingress -v "$1:/data" blu-candidate
+    --cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
+    -e INGRESS_PORT=64253 -e DEPLOYMENT_MODE=ingress -v "$1:/data" blu-candidate
 }
 healthy() {
   for i in {1..30}; do
     if [[ $(docker inspect --format '{{.State.Health.Status}}' "$container") == healthy ]]; then
       docker exec "$container" sh -ec '
+        test -f /data/manager/upstream/legacy/cache/marker
         test -s /data/manager/manager.sqlite
         test "$(stat -c %u /data/projects)" = 10001
         test ! -f /data/manager/initial-password
@@ -41,11 +43,12 @@ healthy() {
   done
   return 1
 }
+ingress_port=$(python -c 'import yaml; print(yaml.safe_load(open("blu_point/config.yaml"))["ingress_port"])')
 probe() {
   local ip=$1
   shift
   docker run --rm -i --network "$network" --ip "$ip" --user 10001:10001 \
-    -v "$PWD/scripts/ha_runtime.py:/probe.py:ro" blu-candidate python /probe.py "$@"
+    -v "$PWD/scripts/ha_runtime.py:/probe.py:ro" blu-candidate python /probe.py "$@" "$ingress_port"
 }
 start_app "$volume"
 healthy

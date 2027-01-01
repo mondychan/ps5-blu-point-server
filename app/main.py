@@ -8,7 +8,6 @@ import platform
 import secrets
 import sqlite3
 import stat
-import sys
 import tarfile
 import tempfile
 import time
@@ -287,6 +286,17 @@ async def lifespan(app):
     app.state.worker = worker = Worker(
         db, log, self_test, Library(root / "projects", db)
     )
+    if INGRESS:
+        # Management-only deployment. Leave legacy cache and history untouched.
+        task = asyncio.create_task(poll())
+        try:
+            yield
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+            await worker.close()
+            db.close()
+        return
     upstream_root = Path(os.getenv("UPSTREAM_ROOT", str(DATA / "upstream")))
     upstream_root.mkdir(parents=True, exist_ok=True)
     app.state.exploit = exploit = ExploitSupervisor(db, log, upstream_root, folder)
@@ -354,62 +364,20 @@ async def secure(req: Request, call_next):
         local = req.client and req.client.host in ("127.0.0.1", "::1")
         if path == "/health" and not write and local:
             return JSONResponse(await health())
-        if local:
-            # Direct access from localhost (debugging, curl, etc.) —
-            # treat like standalone mode without host check.
-            req.state.prefix = ""
-            origin = ("https://" if HTTPS else "http://") + host
-            if write:
-                if req.headers.get("origin") != origin or req.headers.get("x-manager") != "1":
-                    return Response(status_code=403)
-                length = req.headers.get("content-length")
-                if length is not None and (
-                    not length.isdecimal()
-                    or len(length) > 10
-                    or int(length) > LIMITS.get(path, 4096)
-                ):
-                    return Response(status_code=413)
-            if (
-                path not in ("/", "/health", "/api/login")
-                and not path.startswith("/static/")
-            ):
-                row = db.execute(
-                    "select csrf from sessions where id=? and expires>?",
-                    (sid(req), time.time()),
-                ).fetchone()
-                if not row:
-                    return Response(status_code=401)
-                if write and req.headers.get("x-csrf") != row[0]:
-                    return Response(status_code=403)
-                req.state.csrf = row[0]
-            response = await call_next(req)
-            response.headers.update(
-                {"content-security-policy": f"default-src 'self'; frame-ancestors 'none'"}
-            )
-            return response
         trusted = identity(req)
         if not trusted:
-            if req.client and req.client.host == "172.30.32.2":
-                # From Supervisor but identity headers are invalid → reject.
-                return Response(status_code=403)
-            # Check if this is a direct LAN connection (no ingress headers).
-            # A spoofed request would have some ingress headers but wrong IP.
-            has_ingress_headers = any(
-                h in req.headers
-                for h in ("x-forwarded-prefix", "x-ingress-path", "x-remote-user-id")
-            )
-            if has_ingress_headers:
-                # Spoofed ingress headers from non-Supervisor IP → reject.
-                return Response(status_code=403)
-            # Direct LAN access (e.g. from another PC).  Accept any host;
-            # session auth + CSRF still protect writes.
-            origin = ("https://" if HTTPS else "http://") + host
-        else:
-            req.state.prefix, origin, req.state.csrf = trusted
-            if path.rstrip("/") in {"/api/login", "/api/logout", "/api/password"}:
-                return Response(status_code=404)
-            if write and req.headers.get("x-csrf") != req.state.csrf:
-                return Response(status_code=403)
+            return Response(status_code=403)
+        req.state.prefix, origin, req.state.csrf = trusted
+        if path.startswith("/api/exploit/") or path.rstrip("/") in {
+            "/static/index.html",
+            "/static/ui.js",
+            "/api/login",
+            "/api/logout",
+            "/api/password",
+        }:
+            return Response(status_code=404)
+        if write and req.headers.get("x-csrf") != req.state.csrf:
+            return Response(status_code=403)
     else:
         if host not in HOSTS:
             return Response(status_code=400)
@@ -427,7 +395,7 @@ async def secure(req: Request, call_next):
         if not INGRESS and (length is None or "transfer-encoding" in req.headers):
             return Response(status_code=413)
     if (
-        (not INGRESS or not trusted)
+        not INGRESS
         and path not in ("/", "/health", "/api/login")
         and not path.startswith("/static/")
     ):
@@ -455,7 +423,8 @@ async def secure(req: Request, call_next):
 
 @app.get("/")
 async def home(req: Request):
-    html = (ROOT / "app/static/index.html").read_text()
+    page = "ingress.html" if INGRESS else "index.html"
+    html = (ROOT / "app/static" / page).read_text()
     return Response(
         html.replace("__PREFIX__", req.state.prefix), media_type="text/html"
     )
@@ -551,8 +520,14 @@ async def state(req: Request):
         project_limits={"timeout": TIMEOUT, "output": OUTPUT, "upload": UPLOAD},
         process=application_status(),
         worker=worker.job.copy(),
-        exploit=exploit.status,
-        upstream_fetching=app.state.upstream_fetching,
+        **(
+            {}
+            if INGRESS
+            else {
+                "exploit": exploit.status,
+                "upstream_fetching": app.state.upstream_fetching,
+            }
+        ),
         config=settings(),
         **await diagnostics(),
         revision=meta("revision", 0),

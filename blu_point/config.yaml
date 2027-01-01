@@ -1,7 +1,7 @@
 name: Blu-Point Server
 slug: blu_point
-version: "0.6.3"
-description: PS5 Blu-Point exploit manager with upstream integration, payload archive and offline project runner
+version: "0.6.4"
+description: Private dashboard for diagnostics, file archives and offline Python projects
 url: https://github.com/mondychan/ps5-blu-point-server
 image: ghcr.io/mondychan/ps5-blu-point-server
 arch:
@@ -12,15 +12,12 @@ startup: application
 boot: auto
 init: true
 ingress: true
-ingress_port: 0
+ingress_port: 8787
 ingress_stream: true
 panel_admin: true
 panel_title: Blu-Point
 panel_icon: mdi:server
 backup: cold
-host_network: true
-privileged:
-  - NET_RAW
 environment:
   DEPLOYMENT_MODE: ingress
 options:

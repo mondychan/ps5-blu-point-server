@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+node --check app/static/manager.js
 python -m pytest -q
 if ! docker info >/dev/null 2>&1; then
   echo 'Docker unavailable. Candidate and runtime checks skipped.'
