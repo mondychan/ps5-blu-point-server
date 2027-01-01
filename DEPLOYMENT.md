@@ -1,71 +1,23 @@
 # Deployment and management access
 
-## Which host runs the dashboard?
-
-The reported Pi 5 at 192.168.82.120 runs Home Assistant OS 19.0 with Core 2026.12.4 and Supervisor-managed Docker. This repository ships an application-only Compose service for a separately managed Docker host. It supplies neither a Home Assistant app package nor a supported HAOS Compose installer. The current release workflow builds on amd64. Confirm an appropriate ARM64 image and supported packaging before considering any Pi deployment. A VLAN profile does not solve either requirement.
-
-For v0.2.0 keep the manager on a supported Compose host reachable by administrators from 192.168.82.0/24. Confirm its address and SSH access first. If there is no such host, management hosting remains an open deployment decision. Do not repurpose the HAOS engine, install packages on HAOS, or assume an SSH app inside a container can forward to host loopback. The Pi management IP is not an advertised dashboard endpoint.
-
-The binding is `127.0.0.1:8787:8787`. Only the manager's container namespace sees its internal wildcard listener. Use the tunnel below to the **actual Compose host**, or a same-host, management-restricted HTTPS proxy as described in [Configuration](CONFIGURATION.md). Restrict SSH or proxy access to trusted administrators. The private project bridge remains unchanged. Keep dropped capabilities, read-only root and no-new-privileges. Do not attach host networking, a Docker socket or VLAN devices.
-
 ## Home Assistant OS on the Pi
 
-**No HAOS change is needed for the dashboard.** This section covers only the optional future tagged endpoint in the [network design](NETWORK_ARCHITECTURE.md). Check the [RouterOS plan](MIKROTIK_VLAN.md) first. All examples are for local review. No CLI output from this Pi has been inspected.
+1. Use Home Assistant OS with Core 2026.12.0 or newer and current Supervisor. The Pi 5 uses aarch64. The app also supports amd64. Wait for the public GHCR image matching the version in [blu_point/config.yaml](blu_point/config.yaml). A candidate commit alone cannot be installed.
+2. As an administrator, open **Settings → Apps → App store → ⋮ → Repositories**. Add `https://github.com/mondychan/ps5-blu-point-server`. Refresh the store.
+3. Choose **Blu-Point Server → Install**. Keep Protection mode and Start on boot enabled. Select **Start**, enable **Show in sidebar** and choose **Open Web UI**. No port mapping or host network change is needed. If the store reports a missing manifest, check that the matching GHCR version is public.
+4. Run **Local self-test**. If Ingress denies access, reopen the app from an administrator session, verify Supervisor is current and check that any outer proxy preserves the public host and scheme. Do not browse directly to port 8787.
 
-HAOS uses NetworkManager connection profiles. Supervisor exposes network operations through the HA CLI. Host NetworkManager and Docker's network namespaces are distinct. Use the supported persistent profile mechanisms. Do not edit NetworkManager.conf, replace the end0 profile, install packages, use temporary ip-link changes, or reset the networking stack.
+### Backup and recovery
 
-### Inspect before planning a change
+In **Settings → System → Backups**, create a backup including **Blu-Point Server**. The app uses a cold backup, so allow a brief stop. Download the backup and keep its encryption key separately. Before an update, verify that the backup lists the app. Restore the app from that backup, start it and verify the settings, latest job, archive hashes and local self-test. Keep the repository installed and the matching image available.
 
-From a shell providing the Home Assistant CLI, check the installed commands and record the current interfaces. At the interactive `ha >` prompt omit the leading `ha`.
-
-```text
-ha cli info
-ha os info
-ha supervisor info
-ha network --help
-ha network info
-ha network vlan --help
-ha network update --help
-```
-
-From a supported **HAOS host console** with NetworkManager access, inspect the profiles and active routes. A terminal app can have its own namespace. Do not treat its interface list as the host's.
-
-```text
-nmcli --version
-nmcli device status
-nmcli connection show
-nmcli connection show --active
-nmcli device show end0
-```
-
-Record the active end0 profile name and UUID, Ethernet parent, address source, 192.168.82.120/24, gateway, DNS, route metrics, both families' default routes and existing VLAN IDs. Save the current configuration securely and prepare independent local console access. Check that 10.77.0.0/24 is unused by Docker, LAN and VPN routes. Verify there is no existing VLAN 50 child. Check the management address and services from another device before and after any change.
-
-### Conditional creation example for a future IPv4-only endpoint
-
-The upstream CLI defines `ha network vlan [interface] [id]` and accepts an IPv4 CIDR with static addressing. Supervisor creates a VLAN on an Ethernet parent. The installed CLI and Supervisor govern actual availability. **Stop if help differs, the parent is not end0, or the shared-host isolation review is incomplete.** Never substitute a network update on end0.
-
-Only after confirming those conditions, the absence of a duplicate profile, successful bridge isolation tests and an explicit decision that the child does not need IPv6, the single proposed operation would be
-
-```text
-ha network vlan end0 50 --ipv4-method static --ipv4-address 10.77.0.1/24 --ipv6-method disabled
-```
-
-The command would change persistent state. It requests no gateway or DNS on the child. It disables IPv6 on the child only, including link-local. If a future service needs IPv6 link-local, defer this example and verify a supported link-local-only profile and RA policy for the installed versions. Do not select automatic IPv6 by default. No IPv6 plan is assumed.
-
-Re-read `ha network info` and `nmcli connection show --active`. Upstream Supervisor currently constructs a name like `end0.50`. Verify the actual device name, parent, VID and UUID. Inspect the child with `nmcli device show <observed-child>` and `nmcli connection show uuid <child-uuid>`. Check the connected route, unchanged default routes and DNS, absence of a new default gateway, and no unexpected services, forwarding, RA or discovery. Confirm HA, existing apps, containers and dashboard access from management. Recheck after a scheduled reboot before declaring persistence verified.
-
-**Rollback** — disconnect the console. From the HAOS host console verify the new UUID belongs exclusively to the VLAN 50 child of end0 and differs from the original parent UUID. Use NetworkManager's `nmcli connection down uuid <child-uuid>` and, if abandoning the profile, `nmcli connection delete uuid <child-uuid>` only for that verified new profile. Do not remove or cycle the parent. Recheck the baseline, including name resolution and all other workloads. If the profile identity is uncertain, leave the console disconnected and inspect locally before proceeding.
-
-### Home Assistant references
-
-- [HAOS networking and persistent NetworkManager profiles](https://developers.home-assistant.io/docs/operating-system/network/)
-- [HAOS common tasks and local console](https://www.home-assistant.io/common-tasks/os/)
-- [HA CLI VLAN command and flags](https://github.com/home-assistant/cli/blob/master/cmd/network_vlan.go) and [Supervisor network API](https://github.com/home-assistant/supervisor/blob/main/supervisor/api/network.py). These track upstream development and cannot identify installed versions.
-- [NetworkManager nmcli reference](https://networkmanager.dev/docs/api/latest/nmcli.html)
+Supervisor mounts private storage at `/data`. The launcher prepares only `/data/manager` and runs FastAPI as UID/GID 10001. The database and archive stay there across restarts. To migrate from standalone, download a manager JSON backup and restore it in the app. That replaces settings and archived files only. Job history, credentials and activity are excluded from portable JSON.
 
 ## Application deployment on Ubuntu or Debian
 
-Use a supported amd64 release, current Docker Engine (28 or newer for loopback publishing fixes), the Compose plugin and Git. Docker access grants host-level privileges. Keep it restricted to trusted operators. Verify `docker version` and `docker compose version`. Reserve TCP 8787 on host loopback and space for the image, logs and backups.
+For existing deployments, keep the same project and volume. Retain custom seed values in manager-defaults.yaml. The existing database takes precedence. Set MANAGER_IMAGE in .env to the approved version or digest before pulling and recreating.
+
+Use a supported amd64 or arm64 release, current Docker Engine (28 or newer for loopback publishing fixes), the Compose plugin and Git. Docker access grants host-level privileges. Keep it restricted to trusted operators. Verify `docker version` and `docker compose version`. Reserve TCP 8787 on host loopback and space for the image, logs and backups.
 
 Follow [Start](README.md#start). The sample assumes the mondychan GHCR namespace. For a fork set MANAGER_IMAGE to your own lowercase package path and approved version or digest. For a private package sign in via `docker login ghcr.io` using a package reader with read:packages rights. Keep registry credentials outside .env.
 
@@ -109,7 +61,7 @@ Use the same project name for subsequent commands. Confirm health, credentials, 
 
 ## Reproduce candidate validation
 
-Use a clean Linux amd64 test machine with port 8787 free. Use a full clone containing fc9892a. Do not run the smoke test on an active management host. It uses a separate Compose project with disposable volumes, local candidate and baseline images, and the checkout's config.yaml. Never enable shell tracing when running the test.
+Use a clean Linux amd64 or arm64 test machine with port 8787 free. Use a full clone containing fc9892a and 6ff8789. Do not run the smoke test on an active management host. It uses a separate Compose project with disposable volumes, local candidate and baseline images, and the checkout's manager-defaults.yaml. Never enable shell tracing when running the test.
 
 ```bash
 python3 -m venv .venv

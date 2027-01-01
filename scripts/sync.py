@@ -58,6 +58,10 @@ def sync(root, token):
     major, minor, patch = map(int, version.read_text().strip().split("."))
     previous = f"{major}.{minor}.{patch}"
     proposed = f"{major}.{minor}.{patch + 1}"
+    metadata = root / "blu_point/config.yaml"
+    metadata.write_text(
+        metadata.read_text().replace(f'version: "{previous}"', f'version: "{proposed}"')
+    )
     version.write_text(proposed + "\n")
     for filename in (".env.example", "compose.yaml"):
         path = root / filename

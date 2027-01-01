@@ -1,3 +1,4 @@
+const prefix = document.documentElement.dataset.prefix
 const $ = (id) => document.getElementById(id)
 let revision,
   busy = false,
@@ -24,11 +25,15 @@ function signedOut() {
   dirty = false
   $('loading').hidden = true
   $('dashboard').hidden = $('exit').hidden = true
-  $('login').hidden = false
+  $('login').hidden = Boolean(prefix)
+  if (prefix) {
+    $('loading').textContent = 'Home Assistant session unavailable. Reopen Blu-Point from Home Assistant.'
+    $('loading').hidden = false
+  }
 }
 async function request(path, data) {
   const r = await fetch(
-    '/api/' + path,
+    prefix + '/api/' + path,
     data === undefined
       ? { signal: AbortSignal.timeout(12000) }
       : {
@@ -69,7 +74,8 @@ function item(...children) {
 function render(s) {
   $('loading').hidden = true
   csrf = s.csrf
-  $('dashboard').hidden = $('exit').hidden = false
+  $('dashboard').hidden = false
+  $('exit').hidden = $('account').hidden = Boolean(prefix)
   $('login').hidden = true
   $('notice').hidden = !s.initial
   $('version').textContent = 'SERVER / V' + s.version
@@ -182,7 +188,7 @@ async function run(path, data) {
     if (path === 'archive/export') await download(response)
     if (path.startsWith('jobs/')) renderJob(response)
     if (['logout', 'password'].includes(path)) {
-      location.replace('/')
+      location.replace(prefix + '/')
       return
     }
     if (['config', 'config/import', 'restore', 'login'].includes(path)) dirty = false
@@ -341,8 +347,8 @@ $('export').onclick = () => {
   run('archive/export', { files: selected })
 }
 async function checksum(blob) {
-  if (!window.crypto?.subtle) throw Error('Use HTTPS or loopback for browser verification.')
   if (blob.size > 33 * 1024 * 1024) throw Error('File exceeds the maximum export size.')
+  if (!window.crypto?.subtle) return window.sha256(await blob.arrayBuffer())
   const bytes = await crypto.subtle.digest('SHA-256', await blob.arrayBuffer())
   return Array.from(new Uint8Array(bytes), (b) => b.toString(16).padStart(2, '0')).join('')
 }

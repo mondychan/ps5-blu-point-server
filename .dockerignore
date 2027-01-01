@@ -2,7 +2,7 @@
 !requirements.txt
 !app
 !app/**
-!config.yaml
+!manager-defaults.yaml
 !VERSION
 !upstream.json
 **/__pycache__

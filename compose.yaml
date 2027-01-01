@@ -1,18 +1,20 @@
 services:
   manager:
     # Application only. Keep the project bridge separate from host VLAN interfaces.
-    image: ${MANAGER_IMAGE:-ghcr.io/mondychan/ps5-blu-point-server:0.3.0}
+    image: ${MANAGER_IMAGE:-ghcr.io/mondychan/ps5-blu-point-server:0.4.0}
     build: .
     restart: unless-stopped
+    user: "10001:10001"
     ports:
       # Administrators reach host loopback through a tunnel or local proxy.
       - "127.0.0.1:8787:8787"
     environment:
+      DEPLOYMENT_MODE: standalone
       MANAGEMENT_HOSTS: "127.0.0.1:8787,localhost:8787,${MANAGEMENT_HOST:-localhost:8787}"
       SECURE_COOKIE: ${SECURE_COOKIE:-false}
     volumes:
       - manager-data:/data
-      - ./config.yaml:/srv/config.yaml:ro
+      - ./manager-defaults.yaml:/srv/manager-defaults.yaml:ro
     read_only: true
     tmpfs:
       - /tmp:noexec,nosuid,nodev,size=16m

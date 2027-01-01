@@ -1,11 +1,12 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-prefix="__PREFIX__">
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Blu-Point · Server Manager</title>
-    <link rel="stylesheet" href="/static/style.css" />
-    <script defer src="/static/ui.js"></script>
+    <link rel="stylesheet" href="__PREFIX__/static/style.css" />
+    <script defer src="__PREFIX__/static/sha256.min.js"></script>
+    <script defer src="__PREFIX__/static/ui.js"></script>
   </head>
   <body>
     <header>
@@ -93,8 +94,8 @@
               <button class="primary">Save settings</button>
             </form>
             <div class="line">
-              Export settings &nbsp; <a href="/api/config/json">JSON ↓</a> &nbsp;
-              <a href="/api/config/yaml">YAML ↓</a>
+              Export settings &nbsp; <a href="__PREFIX__/api/config/json">JSON ↓</a> &nbsp;
+              <a href="__PREFIX__/api/config/yaml">YAML ↓</a>
               <p>
                 <button id="import">Import settings</button
                 ><input id="settingsFile" type="file" accept=".json,.yaml,.yml" hidden />
@@ -158,11 +159,11 @@
             <p>
               Includes settings and archived files. Credentials and activity stay on this server.
             </p>
-            <a class="button" href="/api/backup">Download backup</a>
+            <a class="button" href="__PREFIX__/api/backup">Download backup</a>
             <button id="restore">Restore</button
             ><input id="backup" type="file" accept=".json" hidden />
           </article>
-          <article>
+          <article id="account" hidden>
             <h2>Administrator password</h2>
             <form id="password">
               <label

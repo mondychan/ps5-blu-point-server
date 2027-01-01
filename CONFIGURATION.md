@@ -2,7 +2,7 @@
 
 Compose reads .env. Recreate the container after changing it. MANAGER_IMAGE selects the exact release. MANAGEMENT_HOST allows one additional HTTP Host value, including a non-default port. SECURE_COOKIE=false supports loopback HTTP through SSH. For an internal TLS reverse proxy set it to true, set MANAGEMENT_HOST to its private DNS name, preserve Host, terminate HTTPS on the same machine, restrict clients to management addresses and keep the backend on loopback. Allow bodies up to 48 MiB with Content-Length. Direct HTTP sign-in then stops working.
 
-config.yaml is a read-only seed used once on database creation. The active validated YAML document lives in SQLite. Edit it through the dashboard. Restarts preserve the last saved settings.
+manager-defaults.yaml is a read-only seed used once on database creation. The active validated YAML document lives in SQLite. Edit it through the dashboard. Restarts preserve the last saved settings.
 
 | Field | Meaning |
 | --- | --- |

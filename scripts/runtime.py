@@ -27,7 +27,14 @@ with httpx.Client(
             json={"interface": "", "firmware": "1.23", "check_updates": False},
         ).raise_for_status()
         client.post("/api/upload?name=sample.elf", content=ELF).raise_for_status()
+        if "worker" in state:
+            job = client.post("/api/jobs/self-test", json={}).raise_for_status().json()
+            client.post(
+                "/api/jobs/" + job["id"] + "/cancel", json={}
+            ).raise_for_status()
     else:
+        if state["worker"]["id"]:
+            assert state["worker"]["state"] == "cancelled"
         assert state["config"]["firmware"] == "1.23"
         assert state["files"][0]["status"] == "present"
         assert state["version"] == Path("VERSION").read_text().strip()

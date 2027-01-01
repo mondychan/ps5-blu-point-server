@@ -8,7 +8,17 @@ if ! docker info >/dev/null 2>&1; then
 fi
 docker compose --env-file .env.example config --quiet
 tag="candidate-$(git rev-parse --short=12 HEAD)"
-docker build -t blu-candidate -t "blu-point:$tag" .
+arch=${TARGET_ARCH:-$(docker version --format '{{.Server.Arch}}')}
+case "$arch" in
+  arm64) ha_arch=aarch64 ;;
+  amd64) ha_arch=amd64 ;;
+  *) echo "Unsupported architecture $arch"; exit 1 ;;
+esac
+test "$(docker version --format '{{.Server.Arch}}')" = "$arch"
+docker buildx build --load --platform "linux/$arch" --provenance=false \
+  --label "io.hass.arch=$ha_arch" --label "io.hass.version=$(cat VERSION)" \
+  -t blu-candidate -t "blu-point:$tag" .
+test "$(docker inspect -f '{{.Architecture}}' blu-candidate)" = "$arch"
 work=$(mktemp -d)
 export COMPOSE_PROJECT_NAME="blutest-$$"
 export MANAGER_IMAGE=blu-candidate
@@ -35,9 +45,11 @@ start() {
 start seed
 start verify
 compose down -v
-base=fc9892a184ba384b314b297f38d7a31df928681c
-git archive "$base" | tar -x -C "$work"
-docker build -t blu-baseline "$work"
-MANAGER_IMAGE=blu-baseline start seed
-start verify
-echo "Fresh install, replacement and v0.1.0 migration passed"
+for base in fc9892a184ba384b314b297f38d7a31df928681c 6ff878962bc2ec568d29d67f5a25800e5f15a23e; do
+  git archive "$base" | tar -x -C "$work"
+  docker build -t blu-baseline "$work"
+  MANAGER_IMAGE=blu-baseline start seed
+  start verify
+  echo "Migration from $base passed"
+  compose down -v
+done

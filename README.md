@@ -6,15 +6,13 @@ The local self-test checks the database, settings, file integrity and event loop
 
 [Desktop screenshot](docs/desktop.png) · [Mobile screenshot](docs/mobile.png) · [Release notes](CHANGELOG.md)
 
-## Site deployment
+## Home Assistant OS
 
-Read the [network diagram and decision checklist](NETWORK_ARCHITECTURE.md) before changing any network setting. Management uses the existing 192.168.82.0/24 LAN and a tunnel to the actual Docker host. The manager publishes only on host loopback. A VLAN is unnecessary for the dashboard.
-
-The Raspberry Pi 5 runs HAOS with one Ethernet port, end0. The proposed VLAN 50 is a separate isolation project. Its host interface would remain outside this manager's Docker bridge. See [HAOS constraints and inspection](DEPLOYMENT.md#home-assistant-os-on-the-pi). The Compose commands below apply to a managed Linux Docker server, outside HAOS.
+After the matching multi-architecture GHCR image is public, add this repository in **Settings → Apps → App store → ⋮ → Repositories**. Install **Blu-Point Server**, start it and enable **Show in sidebar**. Open it as a Home Assistant administrator. No second password, host port, VLAN or host Docker access is needed. See [installation and recovery](DEPLOYMENT.md#home-assistant-os-on-the-pi).
 
 ## Start
 
-After a maintainer publishes the image listed in `.env.example`, run these commands on a Linux amd64 host with Docker Engine 28+ and Compose v2.
+After a maintainer publishes the image listed in `.env.example`, run these commands on a standalone Linux amd64 or arm64 host with Docker Engine 28+ and Compose v2.
 
 ```bash
 git clone https://github.com/mondychan/ps5-blu-point-server.git
@@ -60,7 +58,7 @@ From a full checkout, run the following. For an existing deployment, take a cold
 
 ```bash
 test -f .env || cp .env.example .env
-export MANAGER_IMAGE=blu-point-local:0.3.0
+export MANAGER_IMAGE=blu-point-local:0.4.0
 docker compose build manager
 docker compose up -d --no-build --pull never --wait
 curl -fsS http://127.0.0.1:8787/health
