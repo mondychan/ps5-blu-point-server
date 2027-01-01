@@ -38,7 +38,8 @@
           <span class="badge" id="status">Online</span>
         </div>
         <nav>
-          <a href="#overview">Overview</a><a href="#worker">Self-test</a
+          <a href="#overview">Overview</a><a href="#exploit">Exploit</a
+          ><a href="#worker">Self-test</a
           ><a href="#diagnostics">Network</a><a href="#projects">Projects</a
           ><a href="#archive">Archive</a><a href="#activity">Activity</a
           ><a href="#admin">Administration</a>
@@ -66,6 +67,44 @@
             <small>Firmware compatibility is unverified</small>
           </article>
         </div>
+        <article id="exploit">
+          <div class="row">
+            <h2>Exploit control</h2>
+            <span id="exploitState" role="status" class="badge">Idle</span>
+          </div>
+          <p>Launch the Blu-Point exploit in persistent (forever) or one-shot mode. Payloads are sent to the PS5 via the elfldr loader after a successful jailbreak.</p>
+          <form id="exploitForm">
+            <div class="grid">
+              <label>Firmware<input id="exploitFw" placeholder="13.00" maxlength="15" required /></label>
+              <label>Interface<select id="exploitIface" required></select></label>
+              <label>Payload name<input id="exploitPayload" value="relapse" maxlength="32" /></label>
+              <label>RA interval (s)<input id="exploitRaInterval" type="number" min="1" max="60" value="4" /></label>
+              <label>RA destination<input id="exploitRaDst" value="ff02::1" maxlength="45" /></label>
+              <label>Peer MAC (optional)<input id="exploitPeerMac" placeholder="AA:BB:CC:DD:EE:FF" maxlength="17" /></label>
+              <label>Kernel base (hex, optional)<input id="exploitKernelBase" placeholder="0xFFFFFFFF81000000" maxlength="18" /></label>
+              <label>Spray mode<select id="exploitSpray"><option value="">Auto</option><option value="aio">AIO</option><option value="sendmsg">sendmsg</option></select></label>
+              <label>Verbose level<select id="exploitVerbose"><option value="0">Quiet</option><option value="1">Verbose</option><option value="2">Very verbose</option></select></label>
+            </div>
+            <label class="check"><input type="checkbox" id="exploitDryRun" /> Dry run (GOT leak only)</label>
+            <div class="line">
+              <b>Payloads to send</b>
+              <small>Check the ELF files from the archive below to include them.</small>
+              <div id="exploitPayloads"></div>
+            </div>
+            <div class="row">
+              <button class="primary" id="exploitStartForever">▶ Start forever</button>
+              <button id="exploitStartSingle">▶ Fire one-shot</button>
+              <button id="exploitStop" hidden>■ Stop</button>
+            </div>
+          </form>
+          <div id="exploitOutput" hidden>
+            <div class="grid">
+              <div>stdout<pre id="exploitStdout"></pre></div>
+              <div>stderr<pre id="exploitStderr"></pre></div>
+            </div>
+          </div>
+          <p id="exploitNotice" role="status"></p>
+        </article>
         <article id="worker">
           <div class="row">
             <h2>Local self-test</h2>

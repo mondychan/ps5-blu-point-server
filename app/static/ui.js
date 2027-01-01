@@ -20,6 +20,7 @@ function signedOut() {
   $('expected').value = ''
   $('packageStatus').textContent = ''
   $('verification').textContent = 'The file stays in your browser.'
+  $('exploitNotice').textContent = ''
   selected = []
   previous = ''
   revision = undefined
@@ -92,6 +93,7 @@ function render(s) {
     'PID ' + p.pid + ' · ' + p.state + ' · Firmware ' + (s.config.firmware || 'unset')
   $('memory').textContent = 'FastAPI · ' + (p.rss / 1048576).toFixed(1) + ' MiB resident'
   renderJob(s.worker)
+  renderExploit(s)
   $('tag').textContent = s.pin.release || 'No release'
   $('sha').title = s.pin.commit
   $('sha').textContent = s.pin.commit.slice(0, 12)
@@ -190,6 +192,7 @@ async function run(path, data) {
     const response = await request(path, data)
     if (path === 'archive/export') await download(response)
     if (path.startsWith('jobs/')) renderJob(response)
+    if (path.startsWith('exploit/')) { /* refresh() will pick up exploit state */ }
     if (['logout', 'password'].includes(path)) {
       location.replace(prefix + '/')
       return
@@ -197,7 +200,7 @@ async function run(path, data) {
     if (['config', 'config/import', 'restore', 'login'].includes(path)) dirty = false
     if (path === 'restore') window.projectsPanel.reset()
     await refresh()
-    if (path !== 'login' && !path.startsWith('jobs/') && path !== 'archive/export')
+    if (path !== 'login' && !path.startsWith('jobs/') && !path.startsWith('exploit/') && path !== 'archive/export')
       toast('Changes saved')
   } catch (e) {
     if (path === 'archive/export') $('packageStatus').textContent = e.message
@@ -276,6 +279,106 @@ function renderJob(job) {
 }
 $('start').onclick = () => run('jobs/self-test', {})
 $('cancel').onclick = () => activeJob && run('jobs/' + activeJob + '/cancel', {})
+
+// ── Exploit control panel ──────────────────────────────────────────
+let exploitPolling = null
+
+function exploitActive() {
+  return ['starting', 'running'].includes($('exploitState').dataset.state)
+}
+
+function renderExploit(s) {
+  const e = s.exploit
+  const active = ['starting', 'running'].includes(e.state)
+  $('exploitState').textContent = e.state
+  $('exploitState').dataset.state = e.state
+  $('exploitStartForever').disabled = $('exploitStartSingle').disabled = active
+  $('exploitStop').hidden = !active
+  // Populate interface dropdown from networks
+  const names = new Set(s.networks.map((n) => n.name))
+  if (s.config.interface) names.add(s.config.interface)
+  const current = $('exploitIface').value
+  $('exploitIface').replaceChildren(
+    ...[...names].sort().map((n) => new Option(n, n)),
+  )
+  if (current && names.has(current)) $('exploitIface').value = current
+  else if (s.config.interface) $('exploitIface').value = s.config.interface
+  // Pre-fill firmware from settings if empty
+  if (!$('exploitFw').value && s.config.firmware) $('exploitFw').value = s.config.firmware
+  // Payload checkboxes
+  const payloads = s.files.filter((f) => f.status === 'present')
+  const checkedNames = new Set(
+    [...$('exploitPayloads').querySelectorAll('input:checked')].map((i) => i.value),
+  )
+  $('exploitPayloads').replaceChildren(
+    ...payloads.map((f) => {
+      const label = node('label', '')
+      const box = node('input', '')
+      box.type = 'checkbox'
+      box.value = f.name
+      box.checked = checkedNames.has(f.name)
+      label.append(box, node('span', f.name + ' (' + (f.size / 1024).toFixed(0) + ' KiB)'))
+      return label
+    }),
+  )
+  if (!payloads.length)
+    $('exploitPayloads').textContent = 'No ELF payloads in archive yet.'
+  // Output panel
+  if (e.state !== 'idle' && e.stdout_tail) {
+    $('exploitOutput').hidden = false
+    $('exploitStdout').textContent = e.stdout_tail
+    $('exploitStderr').textContent = e.stderr_tail || ''
+  } else if (e.state === 'idle') {
+    $('exploitOutput').hidden = true
+  }
+}
+
+function exploitBody() {
+  const sends = [...$('exploitPayloads').querySelectorAll('input:checked')].map((i) => i.value)
+  return {
+    firmware: $('exploitFw').value,
+    interface: $('exploitIface').value,
+    payload: $('exploitPayload').value || 'relapse',
+    ra_interval: parseInt($('exploitRaInterval').value) || 4,
+    ra_dst: $('exploitRaDst').value || 'ff02::1',
+    peer_mac: $('exploitPeerMac').value || null,
+    kernel_base: $('exploitKernelBase').value || null,
+    spray_mode: $('exploitSpray').value || null,
+    dry_run: $('exploitDryRun').checked,
+    verbose: parseInt($('exploitVerbose').value) || 0,
+    send: sends,
+  }
+}
+
+$('exploitStartForever').onclick = async () => {
+  $('exploitNotice').textContent = ''
+  try {
+    await request('exploit/forever', exploitBody())
+    $('exploitNotice').textContent = 'Exploit started in forever mode.'
+  } catch (e) {
+    $('exploitNotice').textContent = e.message
+  }
+}
+
+$('exploitStartSingle').onclick = async () => {
+  $('exploitNotice').textContent = ''
+  try {
+    await request('exploit/single', exploitBody())
+    $('exploitNotice').textContent = 'Exploit fired (one-shot).'
+  } catch (e) {
+    $('exploitNotice').textContent = e.message
+  }
+}
+
+$('exploitStop').onclick = async () => {
+  $('exploitNotice').textContent = ''
+  try {
+    await request('exploit/stop', {})
+    $('exploitNotice').textContent = 'Exploit stopped.'
+  } catch (e) {
+    $('exploitNotice').textContent = e.message
+  }
+}
 
 function drawFiles(files) {
   const before = selected.length
@@ -397,7 +500,7 @@ setInterval(() => {
     !busy &&
     !refreshing &&
     !document.hidden &&
-    (activeJob || Date.now() - last >= 3000)
+    (activeJob || exploitActive() || Date.now() - last >= 3000)
   ) {
     last = Date.now()
     refresh()
