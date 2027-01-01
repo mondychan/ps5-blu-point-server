@@ -1,4 +1,4 @@
-"""A single cooperative local self-test, owned by the ASGI lifespan."""
+"""Coordinate the self-test, project mutations and offline job slot."""
 
 import asyncio
 import json

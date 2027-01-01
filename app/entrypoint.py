@@ -1,5 +1,6 @@
-"""Prepare only the private manager subtree on Supervisor's /data mount."""
+"""Prepare the manager and projects subtrees on Supervisor's /data mount."""
 
+import json
 import os
 import stat
 from pathlib import Path
@@ -33,9 +34,33 @@ def prepare(path, nested=False):
         os.close(fd)
 
 
+def load_options(path):
+    if not path.exists():
+        return
+    with os.fdopen(
+        os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    ) as stream:
+        if not stat.S_ISREG(os.fstat(stream.fileno()).st_mode):
+            raise RuntimeError("Invalid options file")
+        options = json.load(stream)
+    for name in (
+        "upload_mib",
+        "expanded_mib",
+        "entries",
+        "ratio",
+        "timeout",
+        "output_kib",
+    ):
+        if name in options:
+            if type(options[name]) is not int:
+                raise ValueError("Invalid project limit")
+            os.environ["PROJECT_" + name.upper()] = str(options[name])
+
+
 if __name__ == "__main__":
     ingress = os.getenv("DEPLOYMENT_MODE", "standalone") == "ingress"
     if ingress:
+        load_options(PRIVATE.parent / "options.json")
         os.environ["DATA_DIR"] = str(PRIVATE)
     if os.getuid() == 0:
         if ingress:

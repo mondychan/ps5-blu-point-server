@@ -103,5 +103,6 @@ if __name__ == "__main__":
     sys.argv = [str(work / request["script"]), *request["args"]]
     sys.path[:0] = [str(Path(sys.argv[0]).parent), str(work)]
     if site:
+        sys.prefix = sys.exec_prefix = str(Path(site).parents[2])
         sys.path.append(site)
     runpy.run_path(sys.argv[0], run_name="__main__")

@@ -352,3 +352,49 @@ body[inert] {
 [hidden] {
   display: none !important;
 }
+#projects pre,
+#tree {
+  background: #090f1a;
+  border-radius: 10px;
+  padding: 12px;
+  max-height: 320px;
+  overflow: auto;
+  white-space: pre-wrap;
+  font: 13px/1.6 monospace;
+}
+#tree {
+  margin-top: 12px;
+  white-space: normal;
+}
+#tree button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: transparent;
+  border: none;
+  color: var(--accent);
+  padding: 6px;
+}
+#tree button[aria-pressed='true'] {
+  background: #233954;
+}
+#tree details {
+  margin-left: 10px;
+}
+#tree summary {
+  color: var(--muted);
+}
+#projects .grid > * {
+  min-width: 0;
+}
+#projects button {
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+#stderr,
+#projectNotice {
+  color: #ffcd91;
+}
+#stdout {
+  color: #72eac6;
+}

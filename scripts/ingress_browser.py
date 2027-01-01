@@ -10,6 +10,7 @@ from playwright.sync_api import sync_playwright
 from app import main
 from app.ingress import SUPERVISOR
 from tests.test_app import ELF
+from tests.test_projects import archive
 
 HOST = "ha.test:8123"
 ORIGIN = "http://" + HOST
@@ -52,7 +53,7 @@ def check(browser, client, width):
             headers=headers,
             content=iter([req.post_data_buffer]) if req.method == "POST" else None,
         )
-        if response.status_code != 200:
+        if not response.is_success:
             errors.append(str(response.status_code))
         route.fulfill(
             status=response.status_code,
@@ -85,6 +86,29 @@ def check(browser, client, width):
     assert frame.locator("body").evaluate("el=>el.scrollWidth<=window.innerWidth")
     frame.get_by_text("Delete", exact=True).click()
     frame.locator("#files button").wait_for(state="detached")
+    frame.locator("#projectZip").set_input_files(
+        {
+            "name": "demo.zip",
+            "mimeType": "application/zip",
+            "buffer": archive(
+                {
+                    "nested/demo.py": "import sys,time;print('ready');print('message',file=sys.stderr);time.sleep(15)"
+                }
+            ),
+        }
+    )
+    frame.locator("#tree button").click()
+    frame.locator('#source:has-text("import sys")').wait_for()
+    frame.locator("#runScript").click()
+    frame.locator('#stdout:has-text("ready")').wait_for()
+    frame.locator('#stderr:has-text("message")').wait_for()
+    frame.locator("#stopRun").click()
+    frame.locator('#executionState:has-text("cancelled")').wait_for()
+    assert frame.locator("body").evaluate("el=>el.scrollWidth<=window.innerWidth")
+    frame.locator("#clearRuns").click()
+    frame.locator("#result").wait_for(state="hidden")
+    frame.get_by_text("Delete project", exact=True).click()
+    frame.locator("#library button").first.wait_for(state="detached")
     assert not errors, errors
     page.close()
     print("Ingress iframe passed", width)

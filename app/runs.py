@@ -58,11 +58,13 @@ class Runs:
     def active(self):
         return self.task is not None and not self.task.done()
 
-    def history(self):
-        return [
-            json.loads(row[0])
-            for row in self.db.execute("SELECT snapshot FROM runs ORDER BY rowid DESC")
-        ]
+    def history(self, summary=False):
+        query = (
+            "SELECT json_remove(snapshot,'$.stdout','$.stderr') FROM runs ORDER BY rowid DESC"
+            if summary
+            else "SELECT snapshot FROM runs ORDER BY rowid DESC"
+        )
+        return [json.loads(row[0]) for row in self.db.execute(query)]
 
     def get(self, uid):
         if self.current and self.current["id"] == uid:

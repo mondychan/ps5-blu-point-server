@@ -4,9 +4,9 @@ import os
 import re
 import shutil
 import sys
-import sysconfig
+import venv
 
-from .projects import EXPANDED, checked, extract
+from .projects import COUNT, EXPANDED, checked, digest, extract
 
 
 def site_path(root):
@@ -29,13 +29,15 @@ def install(root, project):
     site = staging / site_path(root).relative_to(root / "env")
     site.mkdir(parents=True)
     try:
-        # A minimal venv, no pip, shell wrappers, links or site startup hooks.
-        (staging / "bin").mkdir()
-        shutil.copyfile(sys.executable, staging / "bin/python")
-        (staging / "bin/python").chmod(0o500)
-        (staging / "pyvenv.cfg").write_text(
-            f"home = {sysconfig.get_config_var('BINDIR')}\ninclude-system-site-packages = false\nversion = {sysconfig.get_python_version()}\n"
-        )
+        # Use the venv layout without pip, activation scripts or startup hooks.
+        builder = venv.EnvBuilder(symlinks=False, with_pip=False)
+        context = builder.ensure_directories(str(staging))
+        builder.create_configuration(context)
+        builder.setup_python(context)
+        for link in staging.iterdir():
+            if link.is_symlink():
+                link.unlink()
+        count = 0
         total = 0
         installed = []
         for line in raw.decode().splitlines():
@@ -53,13 +55,24 @@ def install(root, project):
             data = checked(source / wheel, project["files"][wheel])
             entries, size, _ = extract(data, site)
             total += size
-            if total > EXPANDED or any(
-                n.endswith((".pth", ".so", ".pyc")) or ".data/" in n for n in entries
+            count += len(entries)
+            if (
+                count > COUNT
+                or total > EXPANDED
+                or any(
+                    n.endswith((".pth", ".so", ".pyc")) or ".data/" in n
+                    for n in entries
+                )
             ):
                 raise ValueError
             installed.append(line)
         shutil.rmtree(root / "env", ignore_errors=True)
         os.replace(staging, root / "env")
-        return installed
+        env = root / "env"
+        return installed, {
+            f.relative_to(env).as_posix(): digest(f.read_bytes())
+            for f in env.rglob("*")
+            if f.is_file()
+        }
     finally:
         shutil.rmtree(staging, ignore_errors=True)
