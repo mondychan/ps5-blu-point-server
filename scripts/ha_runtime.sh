@@ -23,7 +23,7 @@ docker run --rm --network none -v "$volume:/data" blu-candidate sh -ec '
 start_app() {
   docker run --name "$container" -d --network "$network" --network-alias manager --ip 172.30.32.10 \
     --init --security-opt no-new-privileges --read-only --tmpfs /tmp \
-    --cap-drop ALL --cap-add NET_RAW --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
+    --cap-drop ALL --cap-add NET_RAW --cap-add NET_BIND_SERVICE --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE --cap-add CHOWN --cap-add FOWNER \
     -v "$PWD/scripts/raw_socket_probe.py:/raw_socket_probe.py:ro" \
     -e INGRESS_PORT=64253 -e DEPLOYMENT_MODE=ingress -v "$1:/data" blu-candidate
 }

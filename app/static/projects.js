@@ -7,7 +7,8 @@ window.projectsPanel = (() => {
     script,
     watching,
     polling,
-    generation = 0
+    generation = 0,
+    currentInterface = ''
 
   function action(fn) {
     return async (event) => {
@@ -110,6 +111,7 @@ window.projectsPanel = (() => {
         if (path.endsWith('.py')) {
           script = path
           $('launch').hidden = false
+          syncArgs()
         }
       })
     }
@@ -217,9 +219,29 @@ window.projectsPanel = (() => {
     }
   }, 700)
 
-  return {
+  function syncArgs() {
+      if (!script) return
+      try {
+        const args = JSON.parse($('arguments').value)
+        const idx = args.indexOf('--iface')
+        if (idx !== -1 && idx + 1 < args.length) {
+          args[idx + 1] = currentInterface
+        } else if (currentInterface) {
+          args.push('--iface', currentInterface)
+        }
+        $('arguments').value = JSON.stringify(args)
+      } catch {
+        if (currentInterface) $('arguments').value = JSON.stringify(['--iface', currentInterface])
+      }
+    }
+
+    return {
     load(s) {
-      if (initialized) return
+      currentInterface = s.config.interface || ''
+      if (initialized) {
+        syncArgs()
+        return
+      }
       initialized = true
       $('pythonVersion').textContent =
         'Python ' +

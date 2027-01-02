@@ -87,26 +87,27 @@ def _uvicorn_cmd():
 
 
 def _drop_privileges():
-    """Drop from root to UID 10001, preserving CAP_NET_RAW if available.
+    """Drop from root to UID 10001, preserving CAP_NET_RAW and CAP_NET_BIND_SERVICE.
 
     Replicates the sequence used by setpriv(1):
 
     1. PR_SET_KEEPCAPS  — preserve permitted caps across the uid change.
-    2. capset           — add CAP_NET_RAW to the inheritable set.
+    2. capset           — add caps to the inheritable set.
     3. prctl(RAISE)     — promote into ambient (works while root).
     4. setuid/setgid    — drop to UID 10001 (ambient is cleared by the
                           kernel, but permitted survives via KEEPCAPS).
     5. capset           — trim effective/permitted/inheritable to just
-                          CAP_NET_RAW.
+                          the preserved caps.
     6. prctl(RAISE)     — re-raise into ambient (now succeeds because
-                          the cap is in both permitted and inheritable).
+                          the caps are in both permitted and inheritable).
 
-    When CAP_NET_RAW isn't in the bounding set (e.g. CI containers
-    without --cap-add NET_RAW), the capset calls silently mask it out
-    and the final ambient raise fails with EPERM — a graceful fallback
-    to bare setuid.
+    When a cap isn't in the bounding set (e.g. CI containers without
+    --cap-add), the capset calls silently mask it out and the final
+    ambient raise fails with EPERM — a graceful fallback to bare setuid.
     """
     CAP_NET_RAW = 1 << 13
+    CAP_NET_BIND_SERVICE = 1 << 10
+    KEEP = CAP_NET_RAW | CAP_NET_BIND_SERVICE
     PR_CAP_AMBIENT = 47
     PR_CAP_AMBIENT_RAISE = 2
     PR_SET_KEEPCAPS = 8
@@ -157,23 +158,25 @@ def _drop_privileges():
         # 1. Preserve permitted caps across the uid transition.
         prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0)
 
-        # 2. Add CAP_NET_RAW to inheritable.
+        # 2. Add caps to inheritable.
         eff, prm, inh = capget()
-        capset(eff, prm, inh | CAP_NET_RAW)
+        capset(eff, prm, inh | KEEP)
 
         # 3. Raise into ambient while still root.
-        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 13, 0, 0)
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 10, 0, 0)  # NET_BIND_SERVICE
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 13, 0, 0)  # NET_RAW
 
         # 4. Drop privileges.
         os.setgroups([])
         os.setgid(UID)
         os.setuid(UID)
 
-        # 5. Trim all sets to just CAP_NET_RAW.
-        capset(CAP_NET_RAW, CAP_NET_RAW, CAP_NET_RAW)
+        # 5. Trim all sets to just the preserved caps.
+        capset(KEEP, KEEP, KEEP)
 
-        # 6. Re-raise into ambient (succeeds: cap in permitted + inheritable).
-        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 13, 0, 0)
+        # 6. Re-raise into ambient (succeeds: caps in permitted + inheritable).
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 10, 0, 0)  # NET_BIND_SERVICE
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 13, 0, 0)  # NET_RAW
     except Exception:
         pass
 
