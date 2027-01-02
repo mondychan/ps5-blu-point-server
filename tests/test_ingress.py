@@ -45,14 +45,14 @@ def test_metadata():
     assert cfg["environment"] == {"DEPLOYMENT_MODE": "ingress"}
     assert cfg["boot"] == "auto" and cfg["startup"] == "application"
     assert cfg["backup"] == "cold"
+    assert cfg["host_network"] is True
+    assert cfg["privileged"] == ["NET_RAW"]
     from app.entrypoint import _uvicorn_cmd
     from app.healthcheck import PORT
 
     cmd = _uvicorn_cmd()
     assert cfg["ingress_port"] == int(cmd[cmd.index("--port") + 1]) == PORT == 8787
     assert not set(cfg) & {
-        "host_network",
-        "privileged",
         "ports",
         "docker_api",
         "full_access",

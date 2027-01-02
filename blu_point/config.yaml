@@ -1,6 +1,6 @@
 name: Blu-Point Server
 slug: blu_point
-version: "0.6.7"
+version: "0.6.8"
 description: Private dashboard for diagnostics, file archives and offline Python projects
 url: https://github.com/mondychan/ps5-blu-point-server
 image: ghcr.io/mondychan/ps5-blu-point-server
@@ -11,6 +11,9 @@ homeassistant: "2026.1.0"
 startup: application
 boot: auto
 init: true
+host_network: true
+privileged:
+  - NET_RAW
 ingress: true
 ingress_port: 8787
 ingress_stream: true
