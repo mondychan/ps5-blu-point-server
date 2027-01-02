@@ -46,7 +46,7 @@ def test_metadata():
     assert cfg["boot"] == "auto" and cfg["startup"] == "application"
     assert cfg["backup"] == "cold"
     assert cfg["host_network"] is True
-    assert cfg["privileged"] == ["NET_RAW", "NET_BIND_SERVICE"]
+    assert cfg["privileged"] == ["NET_RAW"]
     from app.entrypoint import _uvicorn_cmd
     from app.healthcheck import PORT
 
