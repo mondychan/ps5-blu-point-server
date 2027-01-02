@@ -82,7 +82,14 @@ except PermissionError as e:
         os.close(write_fd)
         os.execv("/usr/local/bin/python", ["/usr/local/bin/python", "-u", "-c", code])
     os.close(write_fd)
-    output = os.read(read_fd, 4096).decode(errors="replace")
+    # Read until EOF (child closes the write end on exit).
+    chunks = []
+    while True:
+        chunk = os.read(read_fd, 4096)
+        if not chunk:
+            break
+        chunks.append(chunk)
+    output = b"".join(chunks).decode(errors="replace")
     os.close(read_fd)
     _, status = os.waitpid(pid, 0)
     print(output, end="")

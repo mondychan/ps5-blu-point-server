@@ -110,8 +110,14 @@ def _drop_privileges():
     PR_CAP_AMBIENT = 47
     PR_CAP_AMBIENT_RAISE = 2
     PR_SET_KEEPCAPS = 8
-    SYS_CAPGET = 125
-    SYS_CAPSET = 126
+    # capget/capset syscall numbers vary by architecture.
+    # prctl() goes through libc's wrapper so it's portable.
+    if os.uname().machine in ("aarch64", "arm64"):
+        SYS_CAPGET = 90
+        SYS_CAPSET = 91
+    else:
+        SYS_CAPGET = 125
+        SYS_CAPSET = 126
 
     class _CapHeader(ctypes.Structure):
         _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int32)]
