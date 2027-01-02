@@ -89,35 +89,87 @@ def _uvicorn_cmd():
 def _drop_privileges():
     """Drop from root to UID 10001, preserving CAP_NET_RAW if available.
 
-    Uses prctl(PR_CAP_AMBIENT, RAISE) to promote CAP_NET_RAW into the
-    ambient set before dropping uid/gid.  The raise silently fails with
-    EPERM when the capability isn't in the bounding set (e.g. CI
-    containers without --cap-add NET_RAW), in which case we fall back
+    Replicates the sequence used by setpriv(1):
+
+    1. PR_SET_KEEPCAPS  — preserve permitted caps across the uid change.
+    2. capset           — add CAP_NET_RAW to the inheritable set.
+    3. prctl(RAISE)     — promote into ambient (works while root).
+    4. setuid/setgid    — drop to UID 10001 (ambient is cleared by the
+                          kernel, but permitted survives via KEEPCAPS).
+    5. capset           — trim effective/permitted/inheritable to just
+                          CAP_NET_RAW.
+    6. prctl(RAISE)     — re-raise into ambient (now succeeds because
+                          the cap is in both permitted and inheritable).
+
+    When CAP_NET_RAW isn't in the bounding set (e.g. CI containers
+    without --cap-add NET_RAW), the capset calls silently mask it out
+    and the final ambient raise fails with EPERM — a graceful fallback
     to bare setuid.
     """
-    CAP_NET_RAW = 13
+    CAP_NET_RAW = 1 << 13
     PR_CAP_AMBIENT = 47
     PR_CAP_AMBIENT_RAISE = 2
+    PR_SET_KEEPCAPS = 8
+    SYS_CAPGET = 125
+    SYS_CAPSET = 126
+
+    class _CapHeader(ctypes.Structure):
+        _fields_ = [("version", ctypes.c_uint32), ("pid", ctypes.c_int32)]
+
+    class _CapData(ctypes.Structure):
+        _fields_ = [
+            ("effective", ctypes.c_uint32),
+            ("permitted", ctypes.c_uint32),
+            ("inheritable", ctypes.c_uint32),
+        ]
 
     try:
-        libc = ctypes.CDLL(ctypes.util.find_library("c") or "libc.so.6", use_errno=True)
+        libc = ctypes.CDLL(
+            ctypes.util.find_library("c") or "libc.so.6", use_errno=True
+        )
         prctl = libc.prctl
         prctl.restype = ctypes.c_int
-        prctl.argtypes = [
-            ctypes.c_int,
-            ctypes.c_ulong,
-            ctypes.c_ulong,
-            ctypes.c_ulong,
-            ctypes.c_ulong,
-        ]
-        # Raise into ambient.  Fails with EPERM if not in bounding set.
-        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, CAP_NET_RAW, 0, 0)
+        prctl.argtypes = [ctypes.c_int] + [ctypes.c_ulong] * 4
+        syscall = libc.syscall
+        syscall.restype = ctypes.c_long
+        syscall.argtypes = [ctypes.c_long] + [ctypes.c_void_p] * 2
+
+        def capget():
+            hdr = _CapHeader(0x20080522, 0)
+            data = (_CapData * 2)()
+            syscall(SYS_CAPGET, ctypes.byref(hdr), ctypes.byref(data))
+            return data[0].effective, data[0].permitted, data[0].inheritable
+
+        def capset(eff, prm, inh):
+            hdr = _CapHeader(0x20080522, 0)
+            data = (_CapData * 2)()
+            data[0].effective = eff
+            data[0].permitted = prm
+            data[0].inheritable = inh
+            syscall(SYS_CAPSET, ctypes.byref(hdr), ctypes.byref(data))
+
+        # 1. Preserve permitted caps across the uid transition.
+        prctl(PR_SET_KEEPCAPS, 1, 0, 0, 0)
+
+        # 2. Add CAP_NET_RAW to inheritable.
+        eff, prm, inh = capget()
+        capset(eff, prm, inh | CAP_NET_RAW)
+
+        # 3. Raise into ambient while still root.
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 13, 0, 0)
+
+        # 4. Drop privileges.
+        os.setgroups([])
+        os.setgid(UID)
+        os.setuid(UID)
+
+        # 5. Trim all sets to just CAP_NET_RAW.
+        capset(CAP_NET_RAW, CAP_NET_RAW, CAP_NET_RAW)
+
+        # 6. Re-raise into ambient (succeeds: cap in permitted + inheritable).
+        prctl(PR_CAP_AMBIENT, PR_CAP_AMBIENT_RAISE, 13, 0, 0)
     except Exception:
         pass
-
-    os.setgroups([])
-    os.setgid(UID)
-    os.setuid(UID)
 
 
 if __name__ == "__main__":
